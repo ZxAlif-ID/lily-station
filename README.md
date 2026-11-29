@@ -13,6 +13,9 @@
 </p>
 
 <p>
+  <a href="https://github.com/ZxAlif-ID/lily-station/releases">
+    <img src="https://img.shields.io/badge/Releases-Download%20APK-7EF29C.svg?style=flat-square&logo=github" alt="GitHub Releases" />
+  </a>
   <a href="https://github.com/ZxAlif-ID/lily-station/actions/workflows/ci.yml">
     <img src="https://github.com/ZxAlif-ID/lily-station/actions/workflows/ci.yml/badge.svg" alt="Android CI" />
   </a>
@@ -63,18 +66,38 @@ flowchart LR
 
 ---
 
-## Instalasi & Build
+## Unduh & Instalasi
 
-### 1. Unduh APK dari GitHub Actions / Releases
-APK hasil kompilasi otomatis tersedia di halaman **Actions** (artifact `lily-station-debug-apk`) atau **Releases**:
+### 1. Unduh APK dari GitHub Releases (Direkomendasikan — Tanpa CLI)
+Pengguna biasa **tidak perlu** menginstal `gh` CLI atau Android SDK:
 
+1. Buka halaman resmi [**GitHub Releases Lily Station**](https://github.com/ZxAlif-ID/lily-station/releases).
+2. Pilih rilis terbaru (atau *Pre-release* bertanda `alpha`/`beta`/`rc` untuk fitur paling baru).
+3. Di bagian **Assets**, unduh file `lily-station-v*.apk`.
+4. *(Opsional, disarankan)* Unduh `SHA256SUMS.txt` atau `MD5SUMS.txt` untuk memverifikasi integritas file APK sebelum dipasang:
+   ```bash
+   # Linux / macOS / Termux
+   sha256sum -c SHA256SUMS.txt
+   md5sum -c MD5SUMS.txt
+   ```
+   ```powershell
+   # Windows PowerShell
+   Get-FileHash .\lily-station-v*.apk -Algorithm SHA256
+   Get-FileHash .\lily-station-v*.apk -Algorithm MD5
+   ```
+5. Buka file `.apk` di perangkat Android 10+ (API 29+) dan izinkan pemasangan dari sumber tepercaya jika diminta.
+
+<details>
+<summary><b>2. Opsi Developer: GitHub CLI &amp; Build dari Source</b></summary>
+
+#### Unduh via GitHub CLI (`gh`)
 ```bash
 gh release download --repo ZxAlif-ID/lily-station
 # atau unduh artifact CI terbaru:
 gh run download --repo ZxAlif-ID/lily-station -n lily-station-debug-apk
 ```
 
-### 2. Build dari Source
+#### Build dari Source
 Prasyarat: **JDK 17**, **Android SDK (API 35)**, dan **Gradle 8.11.1**.
 
 ```bash
@@ -85,6 +108,23 @@ gradle lintDebug assembleDebug
 ```
 
 Output APK berada di `app/build/outputs/apk/debug/app-debug.apk`.
+
+</details>
+
+---
+
+## Kebijakan Versi & Rilis (Semantic Versioning)
+
+Lily Station menerapkan **Semantic Versioning (`vMAJOR.MINOR.PATCH[-prerelease.N]`)** secara bertahap dan terukur tanpa lonjakan versi mendadak:
+
+| Pola Versi | Kapan Dipakai | Status GitHub Release |
+|---|---|---|
+| `v0.1.0-alpha.N` / `beta.N` / `rc.N` | Iterasi awal, UI preview, atau kandidat rilis uji | **Pre-release** |
+| `v0.1.x` (**PATCH**) | Perbaikan bug, penyempurnaan UI/animasi, optimisasi tanpa perubahan arsitektur besar | Release / Pre-release |
+| `v0.x.0` (**MINOR**) | Penambahan modul/fitur inti baru yang signifikan (mis. Room DB, Archive Engine, Backup Pipeline) | Release |
+| `v1.0.0+` (**MAJOR**) | Hanya setelah seluruh fitur inti lengkap, stabil, dan terverifikasi pada perangkat nyata | Release Stabil |
+
+Setiap tag rilis wajib melewati **gerbang CI otomatis** (`:core:model:test`, `testDebugUnitTest`, `lintDebug`, build APK, serta verifikasi `SHA256SUMS.txt` dan `MD5SUMS.txt`) sebelum dipublikasikan ke halaman Releases.
 
 ---
 

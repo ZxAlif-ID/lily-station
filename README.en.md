@@ -13,6 +13,9 @@
 </p>
 
 <p>
+  <a href="https://github.com/ZxAlif-ID/lily-station/releases">
+    <img src="https://img.shields.io/badge/Releases-Download%20APK-7EF29C.svg?style=flat-square&logo=github" alt="GitHub Releases" />
+  </a>
   <a href="https://github.com/ZxAlif-ID/lily-station/actions/workflows/ci.yml">
     <img src="https://github.com/ZxAlif-ID/lily-station/actions/workflows/ci.yml/badge.svg" alt="Android CI" />
   </a>
@@ -63,18 +66,38 @@ flowchart LR
 
 ---
 
-## Installation & Build
+## Download & Installation
 
-### 1. Download Built APK
-Grab the latest CI debug APK or tagged release directly with GitHub CLI:
+### 1. Direct APK Download from GitHub Releases (Recommended — No CLI)
+End users do **not** need `gh` CLI or Android Studio:
 
+1. Open the [**Lily Station GitHub Releases**](https://github.com/ZxAlif-ID/lily-station/releases) page.
+2. Pick the latest release (or a tagged `alpha`/`beta`/`rc` **Pre-release** to preview upcoming builds).
+3. Under **Assets**, download `lily-station-v*.apk`.
+4. *(Optional, recommended)* Download `SHA256SUMS.txt` or `MD5SUMS.txt` to verify APK integrity before installing:
+   ```bash
+   # Linux / macOS / Termux
+   sha256sum -c SHA256SUMS.txt
+   md5sum -c MD5SUMS.txt
+   ```
+   ```powershell
+   # Windows PowerShell
+   Get-FileHash .\lily-station-v*.apk -Algorithm SHA256
+   Get-FileHash .\lily-station-v*.apk -Algorithm MD5
+   ```
+5. Open the `.apk` file on Android 10+ (API 29+) and allow installation from your browser/file manager if prompted.
+
+<details>
+<summary><b>2. Developer Options: GitHub CLI &amp; Build from Source</b></summary>
+
+#### Download via GitHub CLI (`gh`)
 ```bash
 gh release download --repo ZxAlif-ID/lily-station
 # or download the latest CI build artifact:
 gh run download --repo ZxAlif-ID/lily-station -n lily-station-debug-apk
 ```
 
-### 2. Build from Source
+#### Build from Source
 Requirements: **JDK 17**, **Android SDK (API 35)**, and **Gradle 8.11.1**.
 
 ```bash
@@ -85,6 +108,23 @@ gradle lintDebug assembleDebug
 ```
 
 Generated APK path: `app/build/outputs/apk/debug/app-debug.apk`.
+
+</details>
+
+---
+
+## Versioning & Release Policy (Semantic Versioning)
+
+Lily Station follows incremental **Semantic Versioning (`vMAJOR.MINOR.PATCH[-prerelease.N]`)** with zero arbitrary version jumps:
+
+| Version Pattern | When Used | GitHub Release Type |
+|---|---|---|
+| `v0.1.0-alpha.N` / `beta.N` / `rc.N` | Early milestones, UI previews, or test release candidates | **Pre-release** |
+| `v0.1.x` (**PATCH**) | Bug fixes, UI/animation polish, and optimizations | Release / Pre-release |
+| `v0.x.0` (**MINOR**) | Significant new modules or core features (e.g., Room DB, Archive Engine, Backup Pipeline) | Release |
+| `v1.0.0+` (**MAJOR**) | Only after all core capabilities are complete and verified on physical devices | Stable Release |
+
+Every tagged release passes an **automated CI quality gate** (`:core:model:test`, `testDebugUnitTest`, `lintDebug`, APK packaging, plus `SHA256SUMS.txt` & `MD5SUMS.txt` self-verification) before publishing to Releases.
 
 ---
 

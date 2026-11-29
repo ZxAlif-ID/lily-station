@@ -3,8 +3,13 @@ name: Release APK
 on:
   push:
     tags:
-      - 'v*'
+      - 'v[0-9]*.[0-9]*.[0-9]*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional SemVer tag (defaults to v<versionName> from app/build.gradle.kts)'
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -28,19 +33,205 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Decode optional signing keystore
+      - name: Validate SemVer tag and extract metadata
+        id: meta
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > app/release.jks
+          python3 - <<'EOF'
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          gradle_text = Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          m_ver = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_text)
+          if not m_ver:
+              raise SystemExit("ERROR: versionName not found in app/build.gradle.kts")
+          version_name = m_ver.group(1)
+
+          event_name = os.environ["EVENT_NAME"]
+          if event_name == "workflow_dispatch":
+              tag = os.environ.get("INPUT_TAG", "").strip() or f"v{version_name}"
+          else:
+              tag = os.environ["REF_NAME"].strip()
+
+          semver_re = re.compile(
+              r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.[1-9][0-9]*)?$"
+          )
+          if not semver_re.match(tag):
+              raise SystemExit(f"ERROR: Tag '{tag}' does not match strict SemVer format vX.Y.Z[-alpha|beta|rc.N]")
+
+          expected_tag = f"v{version_name}"
+          if tag != expected_tag:
+              raise SystemExit(
+                  f"ERROR: Tag '{tag}' does not match app/build.gradle.kts versionName '{version_name}' (expected '{expected_tag}')"
+              )
+
+          version = tag[1:]
+          is_prerelease = bool(re.search(r"-(alpha|beta|rc)\.", tag))
+          status_label = "experimental · compile-verified only" if is_prerelease else "compile-verified only"
+          short_sha = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
+
+          gh_out = Path(os.environ["GITHUB_OUTPUT"])
+          with gh_out.open("a", encoding="utf-8") as f:
+              f.write(f"tag={tag}\n")
+              f.write(f"version={version}\n")
+              f.write(f"prerelease={'true' if is_prerelease else 'false'}\n")
+              f.write(f"status_label={status_label}\n")
+              f.write(f"short_sha={short_sha}\n")
+          EOF
+
+      - name: Quality Gate - Unit Tests
+        run: gradle :core:model:test testDebugUnitTest --stacktrace
+
+      - name: Quality Gate - Android Lint
+        run: gradle lintDebug --stacktrace
+
+      - name: Build installable APK
+        id: build
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          mkdir -p release-assets
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            RELEASE_KEYSTORE_PATH="$RUNNER_TEMP/release.jks" \
+            RELEASE_KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD" \
+            RELEASE_KEY_ALIAS="$KEY_ALIAS" \
+            RELEASE_KEY_PASSWORD="$KEY_PASSWORD" \
+              gradle assembleRelease --stacktrace
+            rm -f "$RUNNER_TEMP/release.jks"
+            APK_NAME="lily-station-${TAG}-release.apk"
+            cp app/build/outputs/apk/release/app-release.apk "release-assets/${APK_NAME}"
+            FLAVOR_LABEL="release-signed"
+          else
+            gradle assembleDebug --stacktrace
+            APK_NAME="lily-station-${TAG}-debug.apk"
+            cp app/build/outputs/apk/debug/app-debug.apk "release-assets/${APK_NAME}"
+            FLAVOR_LABEL="debug-signed · installable preview"
           fi
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "flavor_label=${FLAVOR_LABEL}" >> "$GITHUB_OUTPUT"
 
-      - name: Build Release APK
-        run: gradle assembleRelease --stacktrace
+      - name: Generate and verify SHA256SUMS.txt and MD5SUMS.txt
+        env:
+          APK_NAME: ${{ steps.build.outputs.apk_name }}
+        run: |
+          cd release-assets
+          sha256sum "${APK_NAME}" > SHA256SUMS.txt
+          md5sum "${APK_NAME}" > MD5SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          md5sum -c MD5SUMS.txt
 
-      - name: Upload Release Asset
+      - name: Generate structured release notes
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          STATUS_LABEL: ${{ steps.meta.outputs.status_label }}
+          FLAVOR_LABEL: ${{ steps.build.outputs.flavor_label }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          APK_NAME: ${{ steps.build.outputs.apk_name }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          python3 - <<'EOF'
+          import os
+          import re
+          from pathlib import Path
+
+          tag = os.environ["TAG"]
+          version = os.environ["VERSION"]
+          status_label = os.environ["STATUS_LABEL"]
+          flavor_label = os.environ["FLAVOR_LABEL"]
+          short_sha = os.environ["SHORT_SHA"]
+          apk_name = os.environ["APK_NAME"]
+          repo = os.environ["REPO"]
+          run_id = os.environ["RUN_ID"]
+
+          ci_url = f"https://github.com/{repo}/actions/runs/{run_id}"
+
+          def fmt_size(num_bytes: int) -> str:
+              if num_bytes >= 1024 * 1024:
+                  return f"{num_bytes / (1024 * 1024):.2f} MB ({num_bytes:,} B)"
+              if num_bytes >= 1024:
+                  return f"{num_bytes / 1024:.2f} KB ({num_bytes:,} B)"
+              return f"{num_bytes} B"
+
+          assets_dir = Path("release-assets")
+          apk_size = fmt_size((assets_dir / apk_name).stat().st_size)
+          sha_text = (assets_dir / "SHA256SUMS.txt").read_text(encoding="utf-8").strip()
+          md5_text = (assets_dir / "MD5SUMS.txt").read_text(encoding="utf-8").strip()
+          sha_size = fmt_size((assets_dir / "SHA256SUMS.txt").stat().st_size)
+          md5_size = fmt_size((assets_dir / "MD5SUMS.txt").stat().st_size)
+          sha_hash = sha_text.split()[0]
+          md5_hash = md5_text.split()[0]
+
+          changelog_text = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pattern = re.compile(
+              rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)",
+              re.MULTILINE | re.DOTALL,
+          )
+          m = pattern.search(changelog_text)
+          changelog_section = m.group(1).strip() if m else f"- Release `{tag}` built from commit `{short_sha}`."
+
+          lines = [
+              f"> **Status:** {status_label} · **Flavor:** {flavor_label}",
+              f"> **Base:** `{short_sha}` · **APK:** `{apk_name}` · **CI:** [Run #{run_id}]({ci_url}) · **Tag:** `{tag}`",
+              "",
+              "## Ringkasan Perubahan",
+              changelog_section,
+              "",
+              "## Aset Rilis",
+              "",
+              "| File | Ukuran | Keterangan |",
+              "|---|---|---|",
+              f"| `{apk_name}` | {apk_size} | Paket aplikasi Android 10+ (API 29+) siap pasang |",
+              f"| `SHA256SUMS.txt` | {sha_size} | Checksum SHA-256 resmi untuk verifikasi integritas APK |",
+              f"| `MD5SUMS.txt` | {md5_size} | Checksum MD5 resmi untuk verifikasi cepat APK |",
+              "",
+              "## Verifikasi Checksum",
+              "",
+              f"- **SHA-256:** `{sha_hash}`",
+              f"- **MD5:** `{md5_hash}`",
+              "",
+              "```bash",
+              "# Linux / macOS / Termux",
+              "sha256sum -c SHA256SUMS.txt",
+              "md5sum -c MD5SUMS.txt",
+              "```",
+              "",
+              "```powershell",
+              "# Windows PowerShell",
+              f"Get-FileHash .\\{apk_name} -Algorithm SHA256",
+              f"Get-FileHash .\\{apk_name} -Algorithm MD5",
+              "```",
+              "",
+              "## Cara Instalasi",
+              "",
+              f"1. Unduh `{apk_name}` langsung dari daftar **Assets** di halaman rilis ini (tanpa perlu CLI).",
+              "2. *(Opsional)* Verifikasi file unduhan dengan `SHA256SUMS.txt` atau `MD5SUMS.txt`.",
+              "3. Buka file `.apk` di perangkat Android 10+ (izinkan pemasangan dari sumber tepercaya jika diminta).",
+              "",
+          ]
+          Path("release-body.md").write_text("\n".join(lines), encoding="utf-8")
+          EOF
+
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: app/build/outputs/apk/release/*.apk
-          generate_release_notes: true
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Lily Station ${{ steps.meta.outputs.tag }}
+          body_path: release-body.md
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          make_latest: ${{ steps.meta.outputs.prerelease == 'true' && 'false' || 'true' }}
+          files: |
+            release-assets/*.apk
+            release-assets/SHA256SUMS.txt
+            release-assets/MD5SUMS.txt
