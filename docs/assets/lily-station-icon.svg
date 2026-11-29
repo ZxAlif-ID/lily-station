@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Lily Station Icon">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1D1B24" />
+      <stop offset="100%" stop-color="#121116" />
+    </linearGradient>
+    <linearGradient id="petalLilac" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#EADDFF" />
+      <stop offset="100%" stop-color="#D0BCFF" />
+    </linearGradient>
+    <linearGradient id="petalSage" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#C8F5D4" />
+      <stop offset="100%" stop-color="#A8DAB5" />
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bgGrad)" stroke="#383446" stroke-width="4" />
+  <circle cx="128" cy="128" r="82" fill="#4F378B" opacity="0.22" />
+  <!-- Outer geometric lily petals -->
+  <path d="M128 38 C144 74 176 92 198 128 C162 128 140 152 128 214 C116 152 94 128 58 128 C80 92 112 74 128 38 Z" fill="url(#petalLilac)" />
+  <!-- Inner sage core -->
+  <path d="M128 72 C137 95 156 108 170 128 C148 128 135 142 128 178 C121 142 108 128 86 128 C100 108 119 95 128 72 Z" fill="url(#petalSage)" />
+  <!-- Center precision node -->
+  <circle cx="128" cy="126" r="10" fill="#141318" />
+  <circle cx="128" cy="126" r="4" fill="#EADDFF" />
+</svg>

@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+title: "Lily Station"
+message: "If you use or reference Lily Station in your work, please cite it using the metadata below."
+type: software
+authors:
+  - alias: "ZxAlif-ID"
+version: 0.1.0-alpha.1
+date-released: 2026-11-29
+license: MIT
+repository-code: "https://github.com/ZxAlif-ID/lily-station"
+keywords:
+  - android
+  - jetpack-compose
+  - material-3
+  - kotlin
+  - file-manager
+  - backup
+  - zstd

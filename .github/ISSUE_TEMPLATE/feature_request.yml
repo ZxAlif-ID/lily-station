@@ -1,0 +1,19 @@
+name: Feature Request
+description: Usulkan fitur baru untuk Lily Station / Suggest an enhancement
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Ringkasan Fitur / Feature Summary
+      placeholder: Jelaskan fitur yang diusulkan dan manfaatnya.
+    validations:
+      required: true
+  - type: textarea
+    id: ui_behavior
+    attributes:
+      label: Catatan UI/UX (Icon-First)
+      placeholder: Bagaimana fitur ini sebaiknya tampil agar tetap ringkas dan nyaman?
+    validations:
+      required: false

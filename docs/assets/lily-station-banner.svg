@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-label="Lily Station Banner">
+  <defs>
+    <linearGradient id="canvasBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#111015" />
+      <stop offset="55%" stop-color="#191722" />
+      <stop offset="100%" stop-color="#131D1A" />
+    </linearGradient>
+    <radialGradient id="glowLilac" cx="0.2" cy="0.3" r="0.5">
+      <stop offset="0%" stop-color="#D0BCFF" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#D0BCFF" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="glowSage" cx="0.85" cy="0.75" r="0.45">
+      <stop offset="0%" stop-color="#A8DAB5" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#A8DAB5" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="waveStroke" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#D0BCFF" />
+      <stop offset="50%" stop-color="#A8DAB5" />
+      <stop offset="100%" stop-color="#D0BCFF" stop-opacity="0.2" />
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="360" rx="28" fill="url(#canvasBg)" />
+  <rect width="1200" height="360" rx="28" fill="url(#glowLilac)" />
+  <rect width="1200" height="360" rx="28" fill="url(#glowSage)" />
+  <rect x="1.5" y="1.5" width="1197" height="357" rx="27" fill="none" stroke="#2F2B3B" stroke-width="2" />
+
+  <!-- Subtle Material 3 Expressive Wave Accent -->
+  <path d="M0 295 Q 90 265 180 295 T 360 295 T 540 295 T 720 295 T 900 295 T 1080 295 T 1200 295"
+        fill="none" stroke="url(#waveStroke)" stroke-width="3" stroke-linecap="round" opacity="0.55" />
+
+  <!-- Custom Lily Squircle Emblem -->
+  <g transform="translate(88, 76)">
+    <rect x="0" y="0" width="184" height="184" rx="44" fill="#1D1B24" stroke="#4F378B" stroke-width="3" />
+    <path d="M92 26 C104 54 128 68 144 94 C118 94 101 112 92 158 C83 112 66 94 40 94 C56 68 80 54 92 26 Z" fill="#D0BCFF" />
+    <path d="M92 52 C99 69 113 79 124 94 C107 94 97 105 92 132 C87 105 77 94 60 94 C71 79 85 69 92 52 Z" fill="#A8DAB5" />
+    <circle cx="92" cy="92" r="8" fill="#141318" />
+    <circle cx="92" cy="92" r="3" fill="#EADDFF" />
+  </g>
+
+  <!-- Title & Tagline -->
+  <text x="316" y="138" fill="#F4EFFA" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="54" font-weight="700" letter-spacing="1.5">LILY STATION</text>
+  <text x="316" y="182" fill="#CAC4D0" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="22" font-weight="400">Dynamic Android Media Hub • File Manager • ZSTD / 7Z Backup Workstation</text>
+
+  <!-- Tech Pills -->
+  <g transform="translate(316, 214)" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="600">
+    <rect x="0" y="0" width="108" height="34" rx="17" fill="#4F378B" />
+    <text x="54" y="22" fill="#EADDFF" text-anchor="middle">Material 3</text>
+
+    <rect x="120" y="0" width="152" height="34" rx="17" fill="#262330" stroke="#3E394D" />
+    <text x="196" y="22" fill="#E6E1E5" text-anchor="middle">Jetpack Compose</text>
+
+    <rect x="284" y="0" width="128" height="34" rx="17" fill="#244F32" />
+    <text x="348" y="22" fill="#C8F5D4" text-anchor="middle">Android 10-16</text>
+
+    <rect x="424" y="0" width="144" height="34" rx="17" fill="#262330" stroke="#3E394D" />
+    <text x="496" y="22" fill="#E6E1E5" text-anchor="middle">ZSTD / 7Z / ZIP</text>
+  </g>
+</svg>

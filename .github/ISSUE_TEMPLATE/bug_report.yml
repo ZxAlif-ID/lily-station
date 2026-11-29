@@ -1,0 +1,31 @@
+name: Bug Report
+description: Laporkan bug atau crash pada Lily Station / Report a bug
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Terima kasih telah melaporkan bug! / Thanks for reporting a bug!
+  - type: textarea
+    id: description
+    attributes:
+      label: Deskripsi Masalah / What happened?
+      placeholder: Jelaskan bug yang terjadi secara singkat dan jelas.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Langkah Reproduksi / Steps to reproduce
+      placeholder: |
+        1. Buka tab ...
+        2. Ketuk ...
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Perangkat & Versi Android / Device & Android Version
+      placeholder: "Contoh: Android 15 (API 35)"
+    validations:
+      required: true
