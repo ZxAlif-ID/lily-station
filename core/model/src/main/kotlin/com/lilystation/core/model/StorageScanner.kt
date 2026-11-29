@@ -69,7 +69,8 @@ object StorageScanner {
                     onProgress?.invoke(totalScanned, currentDir.name)
                 }
 
-                val tier = DynamicStorageClassifier.classifyTier(filePath, size, config)
+                val scopedPath = "/$relPath"
+                val tier = DynamicStorageClassifier.classifyTier(scopedPath, size, config)
                 if (tier == StorageTier.IGNORED) {
                     ignoredCount++
                     ignoredBytes += size
@@ -86,7 +87,7 @@ object StorageScanner {
                 val mediaInfo = if (config.enablePlatformEnrichment &&
                     (category == FileCategory.VIDEOS || category == FileCategory.IMAGES)
                 ) {
-                    MediaFilenameParser.parse(filePath)
+                    MediaFilenameParser.parse(scopedPath)
                 } else {
                     null
                 }

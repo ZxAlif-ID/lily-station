@@ -45,6 +45,7 @@ class DynamicStorageScannerTest {
 
         assertEquals(1, result.platformCounts[MediaPlatform.TIKTOK])
         assertEquals(1, result.platformCounts[MediaPlatform.YTDLP])
+        assertEquals(1, result.platformCounts[MediaPlatform.DOWNLOADS])
         assertEquals(1, result.platformCounts[MediaPlatform.OTHER])
     }
 
