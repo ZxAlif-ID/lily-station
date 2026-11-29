@@ -665,11 +665,13 @@ private class PdfHolder(
         }
     }
 
-    fun close() = synchronized(lock) {
-        if (closed) return
-        closed = true
-        runCatching { renderer.close() }
-        runCatching { pfd.close() }
+    fun close() {
+        synchronized(lock) {
+            if (closed) return
+            closed = true
+            runCatching { renderer.close() }
+            runCatching { pfd.close() }
+        }
     }
 }
 
