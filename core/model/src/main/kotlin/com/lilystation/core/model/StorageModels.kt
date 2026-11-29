@@ -81,6 +81,10 @@ data class ScanRulesConfig(
         ".crypt15",
     ),
     val customVaultFolders: Set<String> = setOf("vault", "soul", "persona", "backups", "documents"),
+    /** Files at or above min(this, coldArchiveThresholdBytes) are listed in `largeFiles`. */
+    val largeFileFloorBytes: Long = 50L * 1024L * 1024L,
+    /** Max entries retained per indexed list (audio/docs/apks/large/junk/archives). */
+    val maxIndexedItems: Int = 1000,
 )
 
 data class ParsedMediaItem(
@@ -132,7 +136,24 @@ data class StorageScanResult(
     val duplicateCount: Int,
     val ignoredCount: Int,
     val ignoredBytes: Long,
+    val audioFiles: List<DiscoveredFile> = emptyList(),
+    val docFiles: List<DiscoveredFile> = emptyList(),
+    val apkFiles: List<DiscoveredFile> = emptyList(),
+    val largeFiles: List<DiscoveredFile> = emptyList(),
+    val junkFiles: List<DiscoveredFile> = emptyList(),
 ) {
+    /** Indexed files for a category (lists are capped by [ScanRulesConfig.maxIndexedItems]). */
+    fun filesForCategory(category: FileCategory): List<DiscoveredFile> = when (category) {
+        FileCategory.VIDEOS, FileCategory.IMAGES -> mediaFiles.filter { it.category == category }
+        FileCategory.AUDIO -> audioFiles
+        FileCategory.DOCUMENTS -> docFiles
+        FileCategory.APKS -> apkFiles
+        FileCategory.ARCHIVES -> archiveFiles.filter { it.category == FileCategory.ARCHIVES }
+        FileCategory.OTHER -> (mediaFiles + vaultFiles + archiveFiles + largeFiles + sensitiveFiles)
+            .filter { it.category == FileCategory.OTHER }
+            .distinctBy { it.path }
+    }
+
     val totalTrackedBytes: Long
         get() = (tierBytes[StorageTier.MEDIA_COLLECTOR] ?: 0L) +
             (tierBytes[StorageTier.COLD_ARCHIVE] ?: 0L) +

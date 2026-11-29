@@ -4,9 +4,12 @@ import java.io.File
 
 /**
  * Dynamic filesystem auto-scanner that discovers folders, categories, media metadata,
- * vault candidates, archives, and reclaimable cache without hardcoded device paths.
+ * vault candidates, archives, large files, and reclaimable junk without hardcoded device paths.
  */
 object StorageScanner {
+
+    private const val PROGRESS_MIN_INTERVAL_MS = 80L
+    private const val PROGRESS_MIN_FILE_STEP = 100
 
     fun scan(
         root: File,
@@ -30,11 +33,22 @@ object StorageScanner {
         val vaultFiles = mutableListOf<DiscoveredFile>()
         val archiveFiles = mutableListOf<DiscoveredFile>()
         val sensitiveFiles = mutableListOf<DiscoveredFile>()
+        val audioFiles = mutableListOf<DiscoveredFile>()
+        val docFiles = mutableListOf<DiscoveredFile>()
+        val apkFiles = mutableListOf<DiscoveredFile>()
+        val largeFiles = mutableListOf<DiscoveredFile>()
+        val junkFiles = mutableListOf<DiscoveredFile>()
+
+        val visitedCanonicalDirs = mutableSetOf<String>()
+        val maxIndexed = config.maxIndexedItems.coerceAtLeast(1)
+        val largeThreshold = minOf(config.coldArchiveThresholdBytes, config.largeFileFloorBytes)
 
         var totalScanned = 0
         var duplicateCount = 0
         var ignoredCount = 0
         var ignoredBytes = 0L
+        var lastProgressMs = 0L
+        var lastProgressCount = 0
 
         val stack = ArrayDeque<File>()
         stack.addLast(root)
@@ -44,9 +58,11 @@ object StorageScanner {
         while (stack.isNotEmpty()) {
             val currentDir = stack.removeLast()
             val dirPath = currentDir.absolutePath.replace('\\', '/')
-            if (dirPath.endsWith("/Android/data", ignoreCase = true) ||
-                dirPath.endsWith("/Android/obb", ignoreCase = true)
-            ) {
+            if (isRestrictedAndroidDir(dirPath)) {
+                continue
+            }
+            val canonicalDir = runCatching { currentDir.canonicalPath.replace('\\', '/') }.getOrNull() ?: continue
+            if (isRestrictedAndroidDir(canonicalDir) || !visitedCanonicalDirs.add(canonicalDir)) {
                 continue
             }
 
@@ -65,12 +81,42 @@ object StorageScanner {
                 val mtime = child.lastModified()
                 val relPath = filePath.removePrefix(rootPathNorm).trimStart('/')
 
-                if (totalScanned % 150 == 0) {
-                    onProgress?.invoke(totalScanned, currentDir.name)
+                if (onProgress != null) {
+                    val currentMs = System.currentTimeMillis()
+                    if (totalScanned == 1 ||
+                        (totalScanned - lastProgressCount >= PROGRESS_MIN_FILE_STEP &&
+                            currentMs - lastProgressMs >= PROGRESS_MIN_INTERVAL_MS)
+                    ) {
+                        onProgress(totalScanned, currentDir.name)
+                        lastProgressMs = currentMs
+                        lastProgressCount = totalScanned
+                    }
                 }
 
                 val scopedPath = "/$relPath"
                 val tier = DynamicStorageClassifier.classifyTier(scopedPath, size, config)
+                val category = DynamicStorageClassifier.detectCategory(fileName)
+                val isSensitive = DynamicStorageClassifier.isSensitiveCredentialFile(fileName)
+
+                if (DynamicStorageClassifier.isJunkOrTempCandidate(scopedPath, size) &&
+                    junkFiles.size < maxIndexed * 2
+                ) {
+                    junkFiles.add(
+                        DiscoveredFile(
+                            path = filePath,
+                            relativePath = relPath,
+                            folderPath = dirPath,
+                            fileName = fileName,
+                            sizeBytes = size,
+                            lastModifiedMs = mtime,
+                            tier = tier,
+                            category = category,
+                            mediaInfo = null,
+                            isSensitiveCredential = isSensitive,
+                        ),
+                    )
+                }
+
                 if (tier == StorageTier.IGNORED) {
                     ignoredCount++
                     ignoredBytes += size
@@ -80,7 +126,6 @@ object StorageScanner {
                 tierBytes[tier] = (tierBytes[tier] ?: 0L) + size
                 tierCounts[tier] = (tierCounts[tier] ?: 0) + 1
 
-                val category = DynamicStorageClassifier.detectCategory(fileName)
                 categoryCounts[category] = (categoryCounts[category] ?: 0) + 1
                 categoryBytes[category] = (categoryBytes[category] ?: 0L) + size
 
@@ -96,7 +141,6 @@ object StorageScanner {
                     if (mediaInfo.isDuplicateCopy) duplicateCount++
                 }
 
-                val isSensitive = DynamicStorageClassifier.isSensitiveCredentialFile(fileName)
                 val discovered = DiscoveredFile(
                     path = filePath,
                     relativePath = relPath,
@@ -118,13 +162,22 @@ object StorageScanner {
                 ) {
                     mediaFiles.add(discovered)
                 }
-                if (tier == StorageTier.INSTANT_VAULT && vaultFiles.size < 200) {
+                if (tier == StorageTier.INSTANT_VAULT && vaultFiles.size < maxIndexed) {
                     vaultFiles.add(discovered)
                 }
                 if ((tier == StorageTier.COLD_ARCHIVE || category == FileCategory.ARCHIVES) &&
-                    archiveFiles.size < 200
+                    archiveFiles.size < maxIndexed
                 ) {
                     archiveFiles.add(discovered)
+                }
+                when (category) {
+                    FileCategory.AUDIO -> if (audioFiles.size < maxIndexed) audioFiles.add(discovered)
+                    FileCategory.DOCUMENTS -> if (docFiles.size < maxIndexed) docFiles.add(discovered)
+                    FileCategory.APKS -> if (apkFiles.size < maxIndexed) apkFiles.add(discovered)
+                    else -> Unit
+                }
+                if (size >= largeThreshold && largeFiles.size < maxIndexed * 2) {
+                    largeFiles.add(discovered)
                 }
 
                 val acc = folderStats.getOrPut(dirPath) {
@@ -134,6 +187,10 @@ object StorageScanner {
                 acc.totalBytes += size
                 acc.categoryCounts[category] = (acc.categoryCounts[category] ?: 0) + 1
             }
+        }
+
+        if (onProgress != null && totalScanned > lastProgressCount) {
+            onProgress(totalScanned, root.name)
         }
 
         val topFolders = folderStats.values
@@ -154,21 +211,30 @@ object StorageScanner {
             rootPath = root.absolutePath,
             scannedAtMs = nowMs,
             totalScannedFiles = totalScanned,
-            tierBytes = tierBytes,
-            tierCounts = tierCounts,
-            categoryCounts = categoryCounts,
-            categoryBytes = categoryBytes,
-            platformCounts = platformCounts,
+            tierBytes = tierBytes.toMap(),
+            tierCounts = tierCounts.toMap(),
+            categoryCounts = categoryCounts.toMap(),
+            categoryBytes = categoryBytes.toMap(),
+            platformCounts = platformCounts.toMap(),
             topFolders = topFolders,
             mediaFiles = mediaFiles.sortedByDescending { it.lastModifiedMs },
             vaultFiles = vaultFiles.sortedByDescending { it.lastModifiedMs },
             archiveFiles = archiveFiles.sortedByDescending { it.sizeBytes },
-            sensitiveFiles = sensitiveFiles,
+            sensitiveFiles = sensitiveFiles.toList(),
             duplicateCount = duplicateCount,
             ignoredCount = ignoredCount,
             ignoredBytes = ignoredBytes,
+            audioFiles = audioFiles.sortedByDescending { it.lastModifiedMs },
+            docFiles = docFiles.sortedByDescending { it.lastModifiedMs },
+            apkFiles = apkFiles.sortedByDescending { it.lastModifiedMs },
+            largeFiles = largeFiles.sortedByDescending { it.sizeBytes }.take(maxIndexed),
+            junkFiles = junkFiles.sortedByDescending { it.sizeBytes }.take(maxIndexed),
         )
     }
+
+    private fun isRestrictedAndroidDir(path: String): Boolean =
+        path.endsWith("/Android/data", ignoreCase = true) ||
+            path.endsWith("/Android/obb", ignoreCase = true)
 
     private fun emptyResult(rootPath: String, nowMs: Long) = StorageScanResult(
         rootPath = rootPath,
@@ -187,6 +253,11 @@ object StorageScanner {
         duplicateCount = 0,
         ignoredCount = 0,
         ignoredBytes = 0L,
+        audioFiles = emptyList(),
+        docFiles = emptyList(),
+        apkFiles = emptyList(),
+        largeFiles = emptyList(),
+        junkFiles = emptyList(),
     )
 
     private class FolderAccumulator(

@@ -11,141 +11,196 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Archive
-import androidx.compose.material.icons.rounded.AudioFile
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.FilterAltOff
+import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PermMedia
-import androidx.compose.material.icons.rounded.PhotoCamera
-import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material.icons.rounded.Usb
-import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.VideoLibrary
-import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.lilystation.core.designsystem.component.AnimatedWavyProgressBar
+import com.lilystation.app.engine.ArchiveEngine
+import com.lilystation.app.engine.FileOpsEngine
+import com.lilystation.app.preview.FileDetailsSheet
+import com.lilystation.app.preview.FilePreviewDialog
+import com.lilystation.app.preview.ThumbnailCache
+import com.lilystation.app.util.AndroidFileIntents
 import com.lilystation.core.designsystem.component.IconFilterChip
-import com.lilystation.core.designsystem.component.StorageOverviewCard
-import com.lilystation.core.designsystem.component.TierStatCard
 import com.lilystation.core.model.ArchiveFormat
 import com.lilystation.core.model.FileCategory
-import com.lilystation.core.model.MediaPlatform
 import com.lilystation.core.model.ScanRulesConfig
 import com.lilystation.core.model.StorageScanResult
 import com.lilystation.core.model.StorageScanner
-import com.lilystation.core.model.StorageTier
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Locale
+import java.io.File
 
 private enum class LilyTab(val label: String, val icon: ImageVector) {
     HOME("Home", Icons.Rounded.Home),
+    FILES("Files", Icons.Rounded.Folder),
     MEDIA("Media", Icons.Rounded.PermMedia),
     BACKUP("Backup", Icons.Rounded.CloudUpload),
     VAULT("Vault", Icons.Rounded.Lock),
 }
 
+private data class ScanProgressSnapshot(
+    val count: Int = 0,
+    val folderLabel: String = "",
+)
+
+private data class CompressRequest(
+    val sources: List<File>,
+    val destDir: File,
+    val initialFormat: ArchiveFormat = ArchiveFormat.TAR_ZST,
+)
+
+private data class ExtractRequest(
+    val archiveFile: File,
+    val destDir: File,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LilyStationApp() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val storageRoot = remember { Environment.getExternalStorageDirectory() }
+
     var activeTab by remember { mutableStateOf(LilyTab.HOME) }
     var hasStorageAccess by remember { mutableStateOf(checkStorageAccess(context)) }
     var scanConfig by remember { mutableStateOf(ScanRulesConfig()) }
     var scanTrigger by remember { mutableIntStateOf(0) }
+    var fsRevision by remember { mutableIntStateOf(0) }
     var isScanning by remember { mutableStateOf(false) }
-    var scanProgressCount by remember { mutableIntStateOf(0) }
-    var scanFolderLabel by remember { mutableStateOf("") }
+
+    // Thread-safe progress channel updated from Dispatchers.IO inside StorageScanner.scan
+    val scanProgressFlow = remember { MutableStateFlow(ScanProgressSnapshot()) }
+    val scanProgress by scanProgressFlow.collectAsState()
+
     var scanResult by remember { mutableStateOf<StorageScanResult?>(null) }
+    var deviceStats by remember { mutableStateOf(DeviceStorageStats(0L, 0L, 0L)) }
+
+    // Cross-tab navigation & explorer state
+    var explorerDir by remember { mutableStateOf(storageRoot) }
+    var explorerSearchVisible by remember { mutableStateOf(false) }
+    var explorerSelectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var explorerClipboard by remember { mutableStateOf<FileClipboardState?>(null) }
+    var mediaSelectedCategory by remember { mutableStateOf<FileCategory?>(null) }
+    var backupFocusSection by remember { mutableStateOf(BackupSectionTarget.OVERVIEW) }
+    var isVaultUnlocked by remember { mutableStateOf(false) }
+
+    // App bar & FAB menus
+    var overflowMenuExpanded by remember { mutableStateOf(false) }
+    var fabMenuExpanded by remember { mutableStateOf(false) }
+
+    // Shared dialogs & sheets
+    var previewFile by remember { mutableStateOf<File?>(null) }
+    var detailsFile by remember { mutableStateOf<File?>(null) }
+    var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var renameTargetFile by remember { mutableStateOf<File?>(null) }
+    var deleteTargetFiles by remember { mutableStateOf<List<File>?>(null) }
+    var compressRequest by remember { mutableStateOf<CompressRequest?>(null) }
+    var extractRequest by remember { mutableStateOf<ExtractRequest?>(null) }
+
+    val showMessage: (String) -> Unit = remember(scope, snackbarHostState) {
+        { message ->
+            scope.launch {
+                snackbarHostState.showSnackbar(message)
+            }
+        }
+    }
 
     val manageStorageLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) {
         hasStorageAccess = checkStorageAccess(context)
-        if (hasStorageAccess) scanTrigger++
+        if (hasStorageAccess) {
+            scanTrigger++
+            fsRevision++
+        }
     }
 
     val legacyPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         hasStorageAccess = granted || checkStorageAccess(context)
-        if (hasStorageAccess) scanTrigger++
+        if (hasStorageAccess) {
+            scanTrigger++
+            fsRevision++
+        }
     }
 
     val requestStoragePermission: () -> Unit = {
@@ -162,18 +217,22 @@ fun LilyStationApp() {
         }
     }
 
+    LaunchedEffect(hasStorageAccess, scanTrigger, fsRevision) {
+        deviceStats = withContext(Dispatchers.IO) {
+            readDeviceStorageStats(storageRoot)
+        }
+    }
+
     LaunchedEffect(hasStorageAccess, scanTrigger, scanConfig) {
         if (!hasStorageAccess) return@LaunchedEffect
         isScanning = true
-        scanProgressCount = 0
-        val root = Environment.getExternalStorageDirectory()
+        scanProgressFlow.value = ScanProgressSnapshot(0, "")
         val result = withContext(Dispatchers.IO) {
             StorageScanner.scan(
-                root = root,
+                root = storageRoot,
                 config = scanConfig,
                 onProgress = { count, folder ->
-                    scanProgressCount = count
-                    scanFolderLabel = folder
+                    scanProgressFlow.value = ScanProgressSnapshot(count, folder)
                 },
             )
         }
@@ -181,24 +240,55 @@ fun LilyStationApp() {
         isScanning = false
     }
 
+    val refreshAfterFsMutation: () -> Unit = {
+        fsRevision++
+        scanTrigger++
+    }
+
+    val spinTransition = rememberInfiniteTransition(label = "rescanSpin")
+    val spinDegrees by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "rescanAngle",
+    )
+
     Scaffold(
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
                     Text(
                         text = when (activeTab) {
                             LilyTab.HOME -> "Lily Station"
+                            LilyTab.FILES -> "Files"
                             LilyTab.MEDIA -> "Media Hub"
-                            LilyTab.BACKUP -> "Backup"
+                            LilyTab.BACKUP -> "Backup & Clean"
                             LilyTab.VAULT -> "Vault"
                         },
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 },
                 actions = {
                     Surface(
                         onClick = {
-                            if (hasStorageAccess) scanTrigger++ else requestStoragePermission()
+                            if (!hasStorageAccess) {
+                                requestStoragePermission()
+                            } else {
+                                val count = scanResult?.totalScannedFiles ?: 0
+                                showMessage(
+                                    if (isScanning) {
+                                        "Scanning storage (${scanProgress.count} files)..."
+                                    } else {
+                                        "Storage ready • $count files indexed"
+                                    },
+                                )
+                            }
                         },
                         color = if (hasStorageAccess) {
                             MaterialTheme.colorScheme.secondaryContainer
@@ -234,12 +324,78 @@ fun LilyStationApp() {
                             )
                         }
                     }
+
                     IconButton(
                         onClick = {
-                            if (hasStorageAccess) scanTrigger++ else requestStoragePermission()
+                            if (activeTab == LilyTab.FILES) {
+                                explorerSearchVisible = !explorerSearchVisible
+                            } else {
+                                explorerSearchVisible = true
+                                activeTab = LilyTab.FILES
+                            }
                         },
                     ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Rescan")
+                        Icon(Icons.Rounded.Search, contentDescription = "Search files")
+                    }
+
+                    IconButton(
+                        onClick = {
+                            if (hasStorageAccess) {
+                                scanTrigger++
+                                fsRevision++
+                            } else {
+                                requestStoragePermission()
+                            }
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Rescan",
+                            modifier = Modifier.graphicsLayer {
+                                rotationZ = if (isScanning) spinDegrees else 0f
+                            },
+                        )
+                    }
+
+                    Box {
+                        IconButton(onClick = { overflowMenuExpanded = true }) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "More options")
+                        }
+                        DropdownMenu(
+                            expanded = overflowMenuExpanded,
+                            onDismissRequest = { overflowMenuExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Rescan Storage") },
+                                leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                                onClick = {
+                                    overflowMenuExpanded = false
+                                    if (hasStorageAccess) {
+                                        scanTrigger++
+                                        fsRevision++
+                                    } else {
+                                        requestStoragePermission()
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Storage Permissions") },
+                                leadingIcon = { Icon(Icons.Rounded.Security, contentDescription = null) },
+                                onClick = {
+                                    overflowMenuExpanded = false
+                                    requestStoragePermission()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Clear Thumbnail Cache") },
+                                leadingIcon = { Icon(Icons.Rounded.CleaningServices, contentDescription = null) },
+                                onClick = {
+                                    overflowMenuExpanded = false
+                                    ThumbnailCache.clear()
+                                    showMessage("Thumbnail cache cleared")
+                                },
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -248,15 +404,55 @@ fun LilyStationApp() {
             )
         },
         floatingActionButton = {
-            if (activeTab == LilyTab.HOME || activeTab == LilyTab.BACKUP) {
-                FloatingActionButton(
-                    onClick = {
-                        if (hasStorageAccess) scanTrigger++ else requestStoragePermission()
-                    },
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ) {
-                    Icon(Icons.Rounded.PhotoCamera, contentDescription = "Scan")
+            if (activeTab == LilyTab.FILES && hasStorageAccess) {
+                Box {
+                    FloatingActionButton(
+                        onClick = { fabMenuExpanded = true },
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "New Folder or Compress")
+                    }
+                    DropdownMenu(
+                        expanded = fabMenuExpanded,
+                        onDismissRequest = { fabMenuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("New Folder") },
+                            leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null) },
+                            onClick = {
+                                fabMenuExpanded = false
+                                showCreateFolderDialog = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                val label = if (explorerSelectedPaths.isNotEmpty()) {
+                                    "Compress Selected (${explorerSelectedPaths.size})"
+                                } else {
+                                    "Compress Current Folder"
+                                }
+                                Text(label)
+                            },
+                            leadingIcon = { Icon(Icons.Rounded.FolderZip, contentDescription = null) },
+                            onClick = {
+                                fabMenuExpanded = false
+                                val targets = if (explorerSelectedPaths.isNotEmpty()) {
+                                    explorerSelectedPaths.map { File(it) }.filter { it.exists() }
+                                } else {
+                                    listOf(explorerDir)
+                                }
+                                if (targets.isNotEmpty()) {
+                                    val dest = if (targets.size == 1 && targets.first() == explorerDir) {
+                                        explorerDir.parentFile ?: storageRoot
+                                    } else {
+                                        explorerDir
+                                    }
+                                    compressRequest = CompressRequest(targets, dest)
+                                }
+                            },
+                        )
+                    }
                 }
             }
         },
@@ -288,780 +484,633 @@ fun LilyStationApp() {
                 LilyTab.HOME -> HomeScreen(
                     hasStorageAccess = hasStorageAccess,
                     isScanning = isScanning,
-                    scanProgressCount = scanProgressCount,
+                    scanProgressCount = scanProgress.count,
+                    scanFolderLabel = scanProgress.folderLabel,
                     scanResult = scanResult,
+                    deviceStats = deviceStats,
                     onRequestPermission = requestStoragePermission,
-                    onRescan = { scanTrigger++ },
-                    onNavigateMedia = { activeTab = LilyTab.MEDIA },
-                    onNavigateBackup = { activeTab = LilyTab.BACKUP },
+                    onNavigateFiles = { folderPath ->
+                        val target = folderPath?.let { File(it) }
+                        if (target != null && target.exists() && target.isDirectory) {
+                            explorerDir = target
+                        }
+                        explorerSelectedPaths = emptySet()
+                        activeTab = LilyTab.FILES
+                    },
+                    onNavigateMedia = { category ->
+                        mediaSelectedCategory = category
+                        activeTab = LilyTab.MEDIA
+                    },
+                    onNavigateBackup = { targetSection ->
+                        backupFocusSection = targetSection
+                        activeTab = LilyTab.BACKUP
+                    },
                     onNavigateVault = { activeTab = LilyTab.VAULT },
+                    onPreviewFile = { previewFile = it },
+                    onShowDetails = { detailsFile = it },
                 )
+
+                LilyTab.FILES -> FilesExplorerScreen(
+                    hasStorageAccess = hasStorageAccess,
+                    currentDir = explorerDir,
+                    rootDir = storageRoot,
+                    fsRevision = fsRevision,
+                    searchVisible = explorerSearchVisible,
+                    clipboard = explorerClipboard,
+                    selectedPaths = explorerSelectedPaths,
+                    onSelectedPathsChange = { explorerSelectedPaths = it },
+                    onNavigateDir = { explorerDir = it },
+                    onRequestPermission = requestStoragePermission,
+                    onPreviewFile = { previewFile = it },
+                    onShowDetails = { detailsFile = it },
+                    onRequestRename = { renameTargetFile = it },
+                    onRequestCompress = { sources, dest ->
+                        compressRequest = CompressRequest(sources, dest)
+                    },
+                    onRequestExtract = { archive, dest ->
+                        extractRequest = ExtractRequest(archive, dest)
+                    },
+                    onRequestDelete = { deleteTargetFiles = it },
+                    onSetClipboard = { explorerClipboard = it },
+                    onPasteHere = { clip, dest ->
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                if (clip.isMove) {
+                                    FileOpsEngine.moveTo(clip.files, dest, overwrite = false)
+                                } else {
+                                    FileOpsEngine.copyTo(clip.files, dest, overwrite = false)
+                                }
+                            }
+                            result.onSuccess { count ->
+                                explorerClipboard = null
+                                refreshAfterFsMutation()
+                                showMessage(
+                                    if (clip.isMove) "Moved $count item(s)" else "Copied $count item(s)",
+                                )
+                            }.onFailure { err ->
+                                showMessage("Operation failed: ${err.message}")
+                            }
+                        }
+                    },
+                    onShowMessage = showMessage,
+                )
+
                 LilyTab.MEDIA -> MediaScreen(
                     hasStorageAccess = hasStorageAccess,
                     scanResult = scanResult,
+                    selectedCategory = mediaSelectedCategory,
+                    onSelectCategory = { mediaSelectedCategory = it },
                     onRequestPermission = requestStoragePermission,
+                    onPreviewFile = { previewFile = it },
+                    onShowDetails = { detailsFile = it },
                 )
-                LilyTab.BACKUP -> BackupScreen(
+
+                LilyTab.BACKUP -> BackupArchiveScreen(
+                    hasStorageAccess = hasStorageAccess,
                     isScanning = isScanning,
-                    scanProgressCount = scanProgressCount,
-                    scanFolderLabel = scanFolderLabel,
+                    scanProgressCount = scanProgress.count,
+                    scanFolderLabel = scanProgress.folderLabel,
                     scanResult = scanResult,
                     scanConfig = scanConfig,
+                    focusSection = backupFocusSection,
+                    onClearFocusSection = { backupFocusSection = BackupSectionTarget.OVERVIEW },
                     onUpdateConfig = { scanConfig = it },
-                )
-                LilyTab.VAULT -> VaultScreen(scanResult = scanResult)
-            }
-        }
-    }
-}
-
-@Composable
-private fun HomeScreen(
-    hasStorageAccess: Boolean,
-    isScanning: Boolean,
-    scanProgressCount: Int,
-    scanResult: StorageScanResult?,
-    onRequestPermission: () -> Unit,
-    onRescan: () -> Unit,
-    onNavigateMedia: () -> Unit,
-    onNavigateBackup: () -> Unit,
-    onNavigateVault: () -> Unit,
-) {
-    val mediaBytes = scanResult?.tierBytes?.get(StorageTier.MEDIA_COLLECTOR) ?: 0L
-    val archiveBytes = scanResult?.tierBytes?.get(StorageTier.COLD_ARCHIVE) ?: 0L
-    val vaultBytes = scanResult?.tierBytes?.get(StorageTier.INSTANT_VAULT) ?: 0L
-    val total = (mediaBytes + archiveBytes + vaultBytes).coerceAtLeast(1L).toFloat()
-
-    val mediaRatio = if (scanResult != null) (mediaBytes / total).coerceAtLeast(0.02f) else 0.34f
-    val archiveRatio = if (scanResult != null) (archiveBytes / total).coerceAtLeast(0.02f) else 0.33f
-    val vaultRatio = if (scanResult != null) (vaultBytes / total).coerceAtLeast(0.02f) else 0.33f
-
-    val summary = when {
-        !hasStorageAccess -> "Grant storage access to auto-scan"
-        isScanning -> "Scanning $scanProgressCount files..."
-        scanResult != null -> "${formatBytes(mediaBytes)} Media • ${formatBytes(archiveBytes)} Archive • ${formatBytes(vaultBytes)} Vault"
-        else -> "Ready to scan"
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        if (!hasStorageAccess) {
-            item {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = MaterialTheme.shapes.large,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Storage Access",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = "Allow dynamic folder scan",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                            )
-                        }
-                        FilledTonalButton(onClick = onRequestPermission) {
-                            Text("Allow")
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            StorageOverviewCard(
-                mediaRatio = mediaRatio,
-                archiveRatio = archiveRatio,
-                vaultRatio = vaultRatio,
-                summaryText = summary,
-                onSyncClick = if (hasStorageAccess) onRescan else onRequestPermission,
-            )
-        }
-
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    TierStatCard(
-                        title = "Instant Vault",
-                        metric = formatBytes(vaultBytes),
-                        badge = "${scanResult?.tierCounts?.get(StorageTier.INSTANT_VAULT) ?: 0} files",
-                        icon = Icons.Rounded.Lock,
-                        statusIcon = Icons.Rounded.CheckCircle,
-                        statusTint = MaterialTheme.colorScheme.secondary,
-                        onClick = onNavigateVault,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TierStatCard(
-                        title = "Media Hub",
-                        metric = formatBytes(mediaBytes),
-                        badge = "${scanResult?.tierCounts?.get(StorageTier.MEDIA_COLLECTOR) ?: 0} files",
-                        icon = Icons.Rounded.PermMedia,
-                        statusIcon = Icons.Rounded.Sync,
-                        statusTint = MaterialTheme.colorScheme.primary,
-                        onClick = onNavigateMedia,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    TierStatCard(
-                        title = "Cold Archive",
-                        metric = formatBytes(archiveBytes),
-                        badge = "${scanResult?.tierCounts?.get(StorageTier.COLD_ARCHIVE) ?: 0} items",
-                        icon = Icons.Rounded.Archive,
-                        statusIcon = Icons.Rounded.FolderZip,
-                        statusTint = MaterialTheme.colorScheme.tertiary,
-                        onClick = onNavigateBackup,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TierStatCard(
-                        title = "Smart Ignore",
-                        metric = "${scanResult?.ignoredCount ?: 0}",
-                        badge = "${formatBytes(scanResult?.ignoredBytes ?: 0L)} cache",
-                        icon = Icons.Rounded.FilterAltOff,
-                        statusIcon = Icons.Rounded.CleaningServices,
-                        statusTint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        onClick = onNavigateBackup,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        }
-
-        item {
-            Text(
-                text = "Categories",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                val counts = scanResult?.categoryCounts.orEmpty()
-                QuickCategoryChip("Videos (${counts[FileCategory.VIDEOS] ?: 0})", Icons.Rounded.VideoLibrary, onNavigateMedia)
-                QuickCategoryChip("Images (${counts[FileCategory.IMAGES] ?: 0})", Icons.Rounded.Image, onNavigateMedia)
-                QuickCategoryChip("Audio (${counts[FileCategory.AUDIO] ?: 0})", Icons.Rounded.AudioFile, onNavigateMedia)
-                QuickCategoryChip("Docs (${counts[FileCategory.DOCUMENTS] ?: 0})", Icons.Rounded.Description, onNavigateVault)
-                QuickCategoryChip("Archives (${counts[FileCategory.ARCHIVES] ?: 0})", Icons.Rounded.FolderZip, onNavigateBackup)
-                QuickCategoryChip("APKs (${counts[FileCategory.APKS] ?: 0})", Icons.Rounded.InstallMobile, onNavigateBackup)
-            }
-        }
-
-        val folders = scanResult?.topFolders.orEmpty()
-        if (folders.isNotEmpty()) {
-            item {
-                Text(
-                    text = "Discovered Folders",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            items(folders.take(8), key = { it.path }) { folder ->
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    shape = MaterialTheme.shapes.large,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Folder,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                            Column {
-                                Text(
-                                    text = folder.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = "${folder.fileCount} files • ${folder.dominantCategory.label}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        Text(
-                            text = formatBytes(folder.totalBytes),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun QuickCategoryChip(
-    label: String,
-    icon: ImageVector,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = MaterialTheme.shapes.medium,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-@Composable
-private fun MediaScreen(
-    hasStorageAccess: Boolean,
-    scanResult: StorageScanResult?,
-    onRequestPermission: () -> Unit,
-) {
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedPlatform by remember { mutableStateOf<MediaPlatform?>(null) }
-    var selectedTag by remember { mutableStateOf<String?>(null) }
-
-    val allMedia = scanResult?.mediaFiles.orEmpty()
-    val discoveredPlatforms = remember(scanResult) {
-        MediaPlatform.entries.filter { (scanResult?.platformCounts?.get(it) ?: 0) > 0 }
-    }
-    val discoveredTags = remember(allMedia) {
-        val tags = linkedSetOf<String>()
-        allMedia.forEach { file ->
-            file.mediaInfo?.creator?.let { tags.add("@$it") }
-            file.mediaInfo?.tags?.forEach { tags.add(it) }
-        }
-        tags.take(12)
-    }
-
-    val filteredMedia = remember(allMedia, searchQuery, selectedPlatform, selectedTag) {
-        allMedia.filter { item ->
-            val matchesPlatform = selectedPlatform == null || item.mediaInfo?.platform == selectedPlatform
-            val matchesTag = selectedTag == null ||
-                (selectedTag!!.startsWith("@") && item.mediaInfo?.creator == selectedTag!!.drop(1)) ||
-                (item.mediaInfo?.tags?.contains(selectedTag) == true)
-            val matchesQuery = searchQuery.isBlank() ||
-                item.fileName.contains(searchQuery, ignoreCase = true) ||
-                (item.mediaInfo?.creator?.contains(searchQuery, ignoreCase = true) == true)
-            matchesPlatform && matchesTag && matchesQuery
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            shape = CircleShape,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-                Box(modifier = Modifier.weight(1f)) {
-                    if (searchQuery.isEmpty()) {
-                        Text(
-                            text = "Search files, creators, #tags...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            color = MaterialTheme.colorScheme.onSurface,
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-        }
-
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            IconFilterChip(
-                label = "All (${allMedia.size})",
-                icon = Icons.Rounded.PermMedia,
-                selected = selectedPlatform == null,
-                onClick = { selectedPlatform = null },
-            )
-            discoveredPlatforms.forEach { platform ->
-                val count = scanResult?.platformCounts?.get(platform) ?: 0
-                IconFilterChip(
-                    label = "${platform.displayName} ($count)",
-                    icon = if (platform == MediaPlatform.SCREENSHOTS) Icons.Rounded.PhotoCamera else Icons.Rounded.PlayCircle,
-                    selected = selectedPlatform == platform,
-                    onClick = { selectedPlatform = if (selectedPlatform == platform) null else platform },
-                )
-            }
-        }
-
-        if (discoveredTags.isNotEmpty()) {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                discoveredTags.forEach { tag ->
-                    FilterChip(
-                        selected = selectedTag == tag,
-                        onClick = { selectedTag = if (selectedTag == tag) null else tag },
-                        label = { Text(tag, maxLines = 1) },
-                        shape = CircleShape,
-                    )
-                }
-            }
-        }
-
-        if (!hasStorageAccess) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                FilledTonalButton(onClick = onRequestPermission) {
-                    Text("Grant Storage Access")
-                }
-            }
-        } else if (filteredMedia.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = "No media matched",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 16.dp),
-            ) {
-                items(filteredMedia.take(60), key = { it.path }) { item ->
-                    Box(
-                        modifier = Modifier
-                            .aspectRatio(0.85f)
-                            .clip(MaterialTheme.shapes.large)
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                        MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    ),
-                                ),
-                            )
-                            .padding(10.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (item.category == FileCategory.VIDEOS) {
-                                Icons.Rounded.PlayCircle
-                            } else {
-                                Icons.Rounded.Image
-                            },
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
-                            modifier = Modifier
-                                .size(34.dp)
-                                .align(Alignment.Center),
-                        )
-
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
-                            shape = CircleShape,
-                            modifier = Modifier.align(Alignment.TopEnd),
-                        ) {
-                            Text(
-                                text = formatBytes(item.sizeBytes),
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
-                        }
-
-                        Column(modifier = Modifier.align(Alignment.BottomStart)) {
-                            item.mediaInfo?.creator?.let { creator ->
-                                Text(
-                                    text = "@$creator",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Text(
-                                text = item.fileName,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BackupScreen(
-    isScanning: Boolean,
-    scanProgressCount: Int,
-    scanFolderLabel: String,
-    scanResult: StorageScanResult?,
-    scanConfig: ScanRulesConfig,
-    onUpdateConfig: (ScanRulesConfig) -> Unit,
-) {
-    var selectedFormat by remember { mutableStateOf(ArchiveFormat.TAR_ZST) }
-    val strictArchiveThreshold = scanConfig.coldArchiveThresholdBytes <= 100L * 1024L * 1024L
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        item {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = MaterialTheme.shapes.extraLarge,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = if (isScanning) "Auto-Scanning" else "Dynamic Index Ready",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                        Surface(
-                            color = MaterialTheme.colorScheme.primary,
-                            shape = CircleShape,
-                        ) {
-                            Text(
-                                text = if (isScanning) "$scanProgressCount" else "${scanResult?.totalScannedFiles ?: 0}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            )
-                        }
-                    }
-
-                    AnimatedWavyProgressBar(
-                        progress = if (isScanning) 0.55f else if (scanResult != null) 1f else 0.1f,
-                        activeColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-
-                    Text(
-                        text = if (isScanning) {
-                            "Folder: $scanFolderLabel"
-                        } else {
-                            "${selectedFormat.label} • ${scanResult?.archiveFiles?.size ?: 0} archives • ${scanResult?.duplicateCount ?: 0} dupes"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
-                    )
-                }
-            }
-        }
-
-        item {
-            Text(
-                text = "Compression Engine",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf(
-                    ArchiveFormat.TAR_ZST,
-                    ArchiveFormat.SEVEN_Z,
-                    ArchiveFormat.ZIP,
-                    ArchiveFormat.RAR,
-                ).forEach { format ->
-                    IconFilterChip(
-                        label = format.label,
-                        icon = Icons.Rounded.FolderZip,
-                        selected = selectedFormat == format,
-                        onClick = { selectedFormat = format },
-                    )
-                }
-            }
-        }
-
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                RuleToggleRow(
-                    title = "Platform Tag Parser",
-                    subtitle = "Auto-extract @creator, #tags, and duplicates",
-                    checked = scanConfig.enablePlatformEnrichment,
-                    onCheckedChange = {
-                        onUpdateConfig(scanConfig.copy(enablePlatformEnrichment = it))
+                    onRequestPermission = requestStoragePermission,
+                    onPreviewFile = { previewFile = it },
+                    onShowDetails = { detailsFile = it },
+                    onRequestCompress = { sources, dest, format ->
+                        compressRequest = CompressRequest(sources, dest, format)
                     },
-                )
-                RuleToggleRow(
-                    title = "Ignore 0-Byte & Cache",
-                    subtitle = "Skip .thumbnails, .tmp, .part, .nomedia",
-                    checked = scanConfig.ignoreZeroByteFiles,
-                    onCheckedChange = {
-                        onUpdateConfig(scanConfig.copy(ignoreZeroByteFiles = it))
+                    onRequestExtract = { archive, dest ->
+                        extractRequest = ExtractRequest(archive, dest)
                     },
+                    onFilesystemChanged = refreshAfterFsMutation,
+                    onShowMessage = showMessage,
                 )
-                RuleToggleRow(
-                    title = "Strict Cold Archive (100 MB)",
-                    subtitle = "Offload files >= 100 MB (default 300 MB)",
-                    checked = strictArchiveThreshold,
-                    onCheckedChange = { strict ->
-                        val threshold = if (strict) 100L * 1024L * 1024L else 300L * 1024L * 1024L
-                        onUpdateConfig(scanConfig.copy(coldArchiveThresholdBytes = threshold))
-                    },
-                )
-            }
-        }
 
-        item {
-            Text(
-                text = "Targets",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                TargetPill("SFTP", Icons.Rounded.Dns, Modifier.weight(1f))
-                TargetPill("Rclone", Icons.Rounded.Cloud, Modifier.weight(1f))
-                TargetPill("USB OTG", Icons.Rounded.Usb, Modifier.weight(1f))
+                LilyTab.VAULT -> VaultScreen(
+                    hasStorageAccess = hasStorageAccess,
+                    scanResult = scanResult,
+                    isVaultUnlocked = isVaultUnlocked,
+                    onSetVaultUnlocked = { isVaultUnlocked = it },
+                    onRequestPermission = requestStoragePermission,
+                    onPreviewFile = { previewFile = it },
+                    onShowDetails = { detailsFile = it },
+                    onShowMessage = showMessage,
+                )
             }
         }
+    }
+
+    // Shared Preview Dialog
+    previewFile?.let { file ->
+        FilePreviewDialog(
+            file = file,
+            onDismiss = { previewFile = null },
+            onOpenExternal = { AndroidFileIntents.openFile(context, it) },
+            onShare = { AndroidFileIntents.shareFiles(context, listOf(it)) },
+            onShowDetails = {
+                previewFile = null
+                detailsFile = it
+            },
+            onExtractRequest = { archive ->
+                previewFile = null
+                extractRequest = ExtractRequest(
+                    archiveFile = archive,
+                    destDir = archive.parentFile ?: explorerDir,
+                )
+            },
+        )
+    }
+
+    // Shared Details Sheet
+    detailsFile?.let { file ->
+        FileDetailsSheet(
+            file = file,
+            onDismiss = { detailsFile = null },
+            onPreview = {
+                detailsFile = null
+                previewFile = it
+            },
+            onRename = {
+                detailsFile = null
+                renameTargetFile = it
+            },
+            onCompress = {
+                detailsFile = null
+                compressRequest = CompressRequest(
+                    sources = listOf(it),
+                    destDir = it.parentFile ?: explorerDir,
+                )
+            },
+            onShare = { AndroidFileIntents.shareFiles(context, listOf(it)) },
+            onDelete = {
+                detailsFile = null
+                deleteTargetFiles = listOf(it)
+            },
+        )
+    }
+
+    // Create Folder Dialog
+    if (showCreateFolderDialog) {
+        CreateFolderDialog(
+            parentDir = explorerDir,
+            onDismiss = { showCreateFolderDialog = false },
+            onCreate = { folderName ->
+                showCreateFolderDialog = false
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        FileOpsEngine.createFolder(explorerDir, folderName)
+                    }
+                    result.onSuccess { created ->
+                        refreshAfterFsMutation()
+                        showMessage("Created folder '${created.name}'")
+                    }.onFailure { err ->
+                        showMessage("Cannot create folder: ${err.message}")
+                    }
+                }
+            },
+        )
+    }
+
+    // Rename Dialog
+    renameTargetFile?.let { target ->
+        RenameFileDialog(
+            target = target,
+            onDismiss = { renameTargetFile = null },
+            onConfirm = { newName ->
+                renameTargetFile = null
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        FileOpsEngine.rename(target, newName)
+                    }
+                    result.onSuccess { renamed ->
+                        explorerSelectedPaths = emptySet()
+                        refreshAfterFsMutation()
+                        showMessage("Renamed to '${renamed.name}'")
+                    }.onFailure { err ->
+                        showMessage("Rename failed: ${err.message}")
+                    }
+                }
+            },
+        )
+    }
+
+    // Delete Confirmation Dialog
+    deleteTargetFiles?.let { targets ->
+        DeleteConfirmDialog(
+            targets = targets,
+            onDismiss = { deleteTargetFiles = null },
+            onConfirm = {
+                deleteTargetFiles = null
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        FileOpsEngine.deleteAll(targets)
+                    }
+                    result.onSuccess { count ->
+                        explorerSelectedPaths = emptySet()
+                        refreshAfterFsMutation()
+                        showMessage("Deleted $count item(s)")
+                    }.onFailure { err ->
+                        showMessage("Delete failed: ${err.message}")
+                    }
+                }
+            },
+        )
+    }
+
+    // Compression Dialog with live progress
+    compressRequest?.let { req ->
+        CompressActionDialog(
+            request = req,
+            onDismiss = { compressRequest = null },
+            onComplete = { message ->
+                compressRequest = null
+                explorerSelectedPaths = emptySet()
+                refreshAfterFsMutation()
+                showMessage(message)
+            },
+            onError = { message ->
+                showMessage(message)
+            },
+        )
+    }
+
+    // Extraction Dialog with live progress
+    extractRequest?.let { req ->
+        ExtractActionDialog(
+            request = req,
+            onDismiss = { extractRequest = null },
+            onComplete = { message ->
+                extractRequest = null
+                refreshAfterFsMutation()
+                showMessage(message)
+            },
+            onError = { message ->
+                showMessage(message)
+            },
+        )
     }
 }
 
 @Composable
-private fun RuleToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+private fun CreateFolderDialog(
+    parentDir: File,
+    onDismiss: () -> Unit,
+    onCreate: (String) -> Unit,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = MaterialTheme.shapes.large,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New Folder") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    subtitle,
+                    text = "Create inside ${parentDir.name.ifEmpty { "Internal" }}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Folder name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-            Switch(checked = checked, onCheckedChange = onCheckedChange)
-        }
-    }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onCreate(name) },
+                enabled = name.isNotBlank(),
+            ) {
+                Text("Create")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable
-private fun TargetPill(
-    label: String,
-    icon: ImageVector,
-    modifier: Modifier = Modifier,
+private fun RenameFileDialog(
+    target: File,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
 ) {
-    Surface(
-        modifier = modifier,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = MaterialTheme.shapes.large,
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(icon, contentDescription = label, tint = MaterialTheme.colorScheme.primary)
-            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-        }
-    }
+    var name by remember(target.absolutePath) { mutableStateOf(target.name) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Rename") },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("New name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(name) },
+                enabled = name.isNotBlank() && name != target.name,
+            ) {
+                Text("Rename")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable
-private fun VaultScreen(scanResult: StorageScanResult?) {
-    val sensitiveCount = scanResult?.sensitiveFiles?.size ?: 0
-    val vaultFiles = scanResult?.vaultFiles.orEmpty()
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item {
-            VaultRowCard(
-                title = "Credentials Guard",
-                badge = if (sensitiveCount > 0) "$sensitiveCount Blocked" else "Clean",
-                icon = if (sensitiveCount > 0) Icons.Rounded.WarningAmber else Icons.Rounded.VerifiedUser,
-                isWarning = sensitiveCount > 0,
-            )
-        }
-
-        item {
-            Text(
-                text = "Vault & Documents (${vaultFiles.size})",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        if (vaultFiles.isEmpty()) {
-            item {
-                VaultRowCard(
-                    title = "No vault files scanned",
-                    badge = "Tap Ready",
-                    icon = Icons.Rounded.Lock,
-                )
+private fun DeleteConfirmDialog(
+    targets: List<File>,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val label = if (targets.size == 1) {
+        "'${targets.first().name}'"
+    } else {
+        "${targets.size} selected items"
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete Permanently?") },
+        text = {
+            Text("Are you sure you want to delete $label? This action cannot be undone.")
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
+            ) {
+                Text("Delete")
             }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun CompressActionDialog(
+    request: CompressRequest,
+    onDismiss: () -> Unit,
+    onComplete: (String) -> Unit,
+    onError: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val defaultBaseName = remember(request.sources) {
+        if (request.sources.size == 1) {
+            request.sources.first().nameWithoutExtension.ifEmpty { request.sources.first().name }
         } else {
-            items(vaultFiles.take(30), key = { it.path }) { file ->
-                VaultRowCard(
-                    title = file.fileName,
-                    badge = formatBytes(file.sizeBytes),
-                    icon = Icons.Rounded.Description,
-                )
-            }
+            "lily_archive_${System.currentTimeMillis() / 1000}"
         }
     }
-}
+    var baseName by remember { mutableStateOf(defaultBaseName) }
+    var format by remember { mutableStateOf(request.initialFormat) }
+    var password by remember { mutableStateOf("") }
+    var isRunning by remember { mutableStateOf(false) }
+    val progressFlow = remember { MutableStateFlow(0 to "") }
+    val progressState by progressFlow.collectAsState()
 
-@Composable
-private fun VaultRowCard(
-    title: String,
-    badge: String,
-    icon: ImageVector,
-    isWarning: Boolean = false,
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = MaterialTheme.shapes.large,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.weight(1f),
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = if (isWarning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                )
+    val supportedFormats = remember {
+        listOf(
+            ArchiveFormat.TAR_ZST,
+            ArchiveFormat.SEVEN_Z,
+            ArchiveFormat.ZIP,
+            ArchiveFormat.TAR_XZ,
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!isRunning) onDismiss() },
+        title = { Text("Compress ${request.sources.size} Item(s)") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Medium,
+                    text = "Output: ${baseName.trim().ifEmpty { "archive" }}${format.extension}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-            }
-            Spacer(Modifier.width(8.dp))
-            Surface(
-                color = if (isWarning) {
-                    MaterialTheme.colorScheme.errorContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                },
-                shape = CircleShape,
-            ) {
-                Text(
-                    text = badge,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isWarning) {
-                        MaterialTheme.colorScheme.onErrorContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+
+                OutlinedTextField(
+                    value = baseName,
+                    onValueChange = { baseName = it },
+                    label = { Text("Archive name") },
+                    singleLine = true,
+                    enabled = !isRunning,
+                    modifier = Modifier.fillMaxWidth(),
                 )
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    supportedFormats.forEach { fmt ->
+                        IconFilterChip(
+                            label = fmt.label,
+                            icon = Icons.Rounded.FolderZip,
+                            selected = format == fmt,
+                            onClick = { if (!isRunning) format = fmt },
+                        )
+                    }
+                }
+
+                if (format == ArchiveFormat.ZIP) {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("AES-256 Password (optional)") },
+                        singleLine = true,
+                        enabled = !isRunning,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                if (isRunning) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text(
+                        text = "Packing (${progressState.first}): ${progressState.second}",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-        }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isRunning && baseName.isNotBlank(),
+                onClick = {
+                    val cleanName = baseName.trim().replace('/', '_').replace('\\', '_')
+                    val outFile = File(request.destDir, "$cleanName${format.extension}")
+                    isRunning = true
+                    progressFlow.value = 0 to "Starting..."
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            ArchiveEngine.compress(
+                                sources = request.sources,
+                                outputArchive = outFile,
+                                format = format,
+                                password = password.takeIf { format == ArchiveFormat.ZIP && it.isNotEmpty() },
+                                onProgress = { count, entry ->
+                                    progressFlow.value = count to entry
+                                },
+                            )
+                        }
+                        isRunning = false
+                        result.onSuccess { created ->
+                            onComplete("Created ${created.name} (${formatBytes(created.length())})")
+                        }.onFailure { err ->
+                            onError("Compression failed: ${err.message}")
+                        }
+                    }
+                },
+            ) {
+                Text(if (isRunning) "Compressing..." else "Compress")
+            }
+        },
+        dismissButton = {
+            if (!isRunning) {
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
+}
+
+@Composable
+private fun ExtractActionDialog(
+    request: ExtractRequest,
+    onDismiss: () -> Unit,
+    onComplete: (String) -> Unit,
+    onError: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var extractIntoSubfolder by remember { mutableStateOf(true) }
+    var password by remember { mutableStateOf("") }
+    var isRunning by remember { mutableStateOf(false) }
+    val progressFlow = remember { MutableStateFlow(0 to "") }
+    val progressState by progressFlow.collectAsState()
+
+    val subfolderName = remember(request.archiveFile.name) {
+        val name = request.archiveFile.name
+        when {
+            name.endsWith(".tar.zst", ignoreCase = true) -> name.dropLast(8)
+            name.endsWith(".tar.xz", ignoreCase = true) -> name.dropLast(7)
+            name.endsWith(".tar.gz", ignoreCase = true) -> name.dropLast(7)
+            else -> request.archiveFile.nameWithoutExtension
+        }.ifEmpty { "extracted" }
     }
+
+    val targetDir = remember(extractIntoSubfolder, request.destDir, subfolderName) {
+        if (extractIntoSubfolder) File(request.destDir, subfolderName) else request.destDir
+    }
+
+    val needsPasswordOption = remember(request.archiveFile.name) {
+        val lower = request.archiveFile.name.lowercase()
+        lower.endsWith(".zip") || lower.endsWith(".7z")
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!isRunning) onDismiss() },
+        title = { Text("Extract Archive") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = request.archiveFile.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "Destination: ${targetDir.absolutePath}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Checkbox(
+                        checked = extractIntoSubfolder,
+                        onCheckedChange = { if (!isRunning) extractIntoSubfolder = it },
+                    )
+                    Text(
+                        text = "Extract into '$subfolderName/' folder",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (needsPasswordOption) {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("Password (if encrypted)") },
+                        singleLine = true,
+                        enabled = !isRunning,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (isRunning) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text(
+                        text = "Extracting (${progressState.first}): ${progressState.second}",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isRunning,
+                onClick = {
+                    isRunning = true
+                    progressFlow.value = 0 to "Starting..."
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            ArchiveEngine.extractArchive(
+                                archiveFile = request.archiveFile,
+                                destDir = targetDir,
+                                password = password.takeIf { it.isNotEmpty() },
+                                onProgress = { count, entry ->
+                                    progressFlow.value = count to entry
+                                },
+                            )
+                        }
+                        isRunning = false
+                        result.onSuccess { count ->
+                            onComplete("Extracted $count entries to ${targetDir.name}")
+                        }.onFailure { err ->
+                            onError("Extraction failed: ${err.message}")
+                        }
+                    }
+                },
+            ) {
+                Text(if (isRunning) "Extracting..." else "Extract")
+            }
+        },
+        dismissButton = {
+            if (!isRunning) {
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
 }
 
 private fun checkStorageAccess(context: Context): Boolean =
@@ -1073,16 +1122,3 @@ private fun checkStorageAccess(context: Context): Boolean =
             Manifest.permission.READ_EXTERNAL_STORAGE,
         ) == PackageManager.PERMISSION_GRANTED
     }
-
-private fun formatBytes(bytes: Long): String {
-    if (bytes <= 0L) return "0 B"
-    val kb = 1024.0
-    val mb = kb * 1024.0
-    val gb = mb * 1024.0
-    return when {
-        bytes >= gb -> String.format(Locale.US, "%.1f GB", bytes / gb)
-        bytes >= mb -> String.format(Locale.US, "%.1f MB", bytes / mb)
-        bytes >= kb -> String.format(Locale.US, "%.0f KB", bytes / kb)
-        else -> "$bytes B"
-    }
-}

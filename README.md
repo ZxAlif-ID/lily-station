@@ -36,8 +36,9 @@
 Penyimpanan Android sering terpecah di berbagai folder unduhan, media sosial, dokumen, dan arsip berukuran besar. **Lily Station** hadir sebagai workstation pribadi yang:
 
 1. **Dinamis Tanpa Hardcode:** memindai direktori perangkat secara otomatis dan mengelompokkan file berdasarkan tipe, ukuran, dan aturan yang dapat diatur pengguna.
-2. **Icon-First & Ergonomis:** antarmuka ringkas **Material 3 Expressive** dengan Dynamic Color, animasi *spring physics*, dan navigasi 4 tab satu tangan.
-3. **Siap untuk Skala Besar:** arsitektur modular Kotlin multi-module yang dipisahkan antara engine pemindaian (`:core:model`), sistem desain (`:core:designsystem`), dan aplikasi (`:app`).
+2. **Icon-First & Ergonomis:** antarmuka ringkas **Material 3 Expressive** dengan Dynamic Color, animasi *spring physics*, dan navigasi **5 tab** satu tangan (`Home`, `Files`, `Media`, `Backup`, `Vault`).
+3. **Pratinjau & Engine Arsip Bawaan:** membuka gambar, audio, PDF, teks/kode, APK, hingga isi arsip multi-format langsung di dalam aplikasi tanpa harus keluar ke aplikasi eksternal.
+4. **Siap untuk Skala Besar:** arsitektur modular Kotlin multi-module yang dipisahkan antara engine pemindaian (`:core:model`), sistem desain (`:core:designsystem`), dan engine file/preview/aplikasi (`:app`).
 
 ---
 
@@ -45,10 +46,19 @@ Penyimpanan Android sering terpecah di berbagai folder unduhan, media sosial, do
 
 | Tab | Fokus | Kemampuan |
 |---|---|---|
-| **Home** | Ringkasan Dinamis | • Bar penyimpanan animasi tersegmen (*Media*, *Archive*, *Vault*)<br>• 4 kartu status dengan metrik langsung dari hasil auto-scan<br>• Kategori cepat (*Videos*, *Images*, *Audio*, *Docs*, *Archives*, *APKs*) & folder teratas |
-| **Media** | Unified Media Hub | • Menggabungkan media lintas folder tanpa memindahkan file asli<br>• Pencarian real-time + filter platform & `@creator` / `#tag` otomatis saat pola nama cocok<br>• Deteksi salinan ganda (`(1)`) |
-| **Backup** | Kompresi & Aturan | • Progress *wavy bar* beranimasi Material 3<br>• Engine arsip: **TAR.ZST** (`zstd-jni`), **7Z LZMA2**, **ZIP AES-256** (`zip4j`), dan **RAR**<br>• Pengaturan aturan scan dinamis (threshold ukuran Cold Archive, filter 0-byte/cache, enrichment) |
-| **Vault** | Dokumen & Keamanan | • Daftar otomatis dokumen & arsip konfigurasi (`INSTANT_VAULT`)<br>• **Credentials Guard:** mendeteksi file sensitif (`cookies.txt`, `*apikey*`, `.pem`, `.key`) agar terisolasi dari sinkronisasi publik |
+| **Home** | Ringkasan Dinamis | • `StorageOverviewCard` dengan kapasitas nyata perangkat (`StatFs`), bar animasi tersegmen (*Media*, *Archive*, *Vault*), dan indikator scan inline<br>• 4 kartu status interaktif + baris **Smart Clean & Tools** (*Large Files*, *Duplicates*, *Junk Cache*)<br>• Kategori cepat (*Videos*, *Images*, *Audio*, *Docs*, *Archives*, *APKs* lengkap dengan pratinjau/pasang cepat) & folder teratas yang bisa dibuka langsung di **Files** |
+| **Files** | Full File Manager | • Penjelajah direktori internal lengkap dengan *quick-jump chips*, breadcrumb navigasi, pencarian lokal, dan tombol *Back* naik folder<br>• Thumbnail async real-time (`ThumbnailCache` untuk foto, video, halaman pertama PDF, dan ikon APK)<br>• Sortir (`Name`, `Size`, `Date`, `Type`), List/Grid toggle, Show Hidden, multi-pilih (`SelectionActionBar`), Copy/Move (*sticky Paste Here*), Rename, Create Folder, Share (`FileProvider`), Extract, dan Delete |
+| **Media** | Unified Media Hub | • Menggabungkan video, foto, dan audio lintas folder tanpa memindahkan file asli<br>• Pencarian real-time + filter kategori, platform, dan `@creator` / `#tag`<br>• Tampilan Grid/List dengan thumbnail async, tap untuk pratinjau penuh, tahan untuk detail & checksum |
+| **Backup** | Arsip & Pembersih | • Progress *wavy bar* Material 3 + daftar file besar (`largeFiles`)<br>• **Archive Engine Nyata:** kompresi & ekstraksi berproteksi Zip-Slip untuk **TAR.ZST** (`zstd-jni`), **7Z LZMA2** (`commons-compress`), **ZIP AES-256** (`zip4j`), **TAR.XZ**, serta inspeksi & ekstraksi **TAR.GZ / TGZ / TAR.BZ2 / TAR**<br>• **Smart Junk Cleaner** (file 0-byte/temp/cache) & **Duplicate Finder (SHA-256)** 2-tahap + aturan scan dinamis |
+| **Vault** | Dokumen & Keamanan | • Daftar otomatis dokumen, `Docs`, dan file sensitif (`INSTANT_VAULT`)<br>• **Biometric Vault Lock:** kunci biometrik/PIN perangkat opsional (`BiometricPrompt`)<br>• **Credentials Guard:** mendeteksi dan meninjau file sensitif (`cookies.txt`, `*apikey*`, `.pem`, `.key`) + pratinjau & checksum MD5/SHA-256 |
+
+### Pratinjau Bawaan & Detail File (`FilePreviewDialog` & `FileDetailsSheet`)
+- **Gambar:** zoom cubit/ketuk ganda dan geser, info resolusi & ukuran.
+- **Audio:** pemutar `MediaPlayer` bawaan dengan Play/Pause, seek slider, dan lompat ±10 detik.
+- **PDF:** viewer multi-halaman `PdfRenderer` dengan navigasi halaman dan zoom.
+- **Teks & Kode:** baca cepat hingga 512 KB (`.md`, `.json`, `.kt`, `.py`, `.log`, `.yaml`, dll.) dengan *Copy All*.
+- **Arsip & APK:** daftar isi arsip + dukungan kata sandi + *Extract…*, serta inspeksi ikon, versi, SDK, SHA-256, dan tombol **Install APK**.
+- **Sheet Detail:** ukuran folder async, izin baca/tulis, serta hitung & salin **MD5 + SHA-256** streaming (`ChecksumEngine`).
 
 ---
 
@@ -56,13 +66,13 @@ Penyimpanan Android sering terpecah di berbagai folder unduhan, media sosial, do
 
 ```mermaid
 flowchart LR
-    APP[":app<br/>Navigation + Screens + Runtime Permissions"] --> DS[":core:designsystem<br/>Material 3 Theme + LilyMotion + Components"]
+    APP[":app<br/>5-Tab UI + FileOpsEngine + ArchiveEngine + Preview/ThumbnailCache"] --> DS[":core:designsystem<br/>Material 3 Theme + LilyMotion + FileBrowserComponents"]
     APP --> MODEL[":core:model<br/>StorageScanner + DynamicStorageClassifier + MediaFilenameParser"]
 ```
 
-- **`:core:model`** — Pure Kotlin JVM (*zero Android dependency*): mudah diuji cepat lewat unit test (`DynamicStorageScannerTest`).
-- **`:core:designsystem`** — `LilyStationTheme` (Dynamic Color API 31+ & fallback Soft Lilac/Slate), `TierStatCard`, `StorageOverviewCard`, dan `AnimatedWavyProgressBar`.
-- **`:app`** — Entry point `MainActivity` (`enableEdgeToEdge()`), izin storage adaptif Android 10–16, dan 4 layar utama berbasis hasil scan nyata.
+- **`:core:model`** — Pure Kotlin JVM (*zero Android dependency*): pemindai dinamis, klasifikasi tier/kategori, kandidat sampah (`isJunkOrTempCandidate`), dan deteksi symlink-loop; terverifikasi via unit test (`DynamicStorageScannerTest`).
+- **`:core:designsystem`** — `LilyStationTheme` (Dynamic Color API 31+ & fallback Soft Lilac/Slate), `StorageOverviewCard`, `TierStatCard`, `AnimatedWavyProgressBar`, dan komponen peramban file (`BreadcrumbPathBar`, `QuickJumpChipRow`, `FileListRow`, `FileGridTile`, `SelectionActionBar`, `EmptyStateCard`).
+- **`:app`** — `MainActivity` (`FragmentActivity` + `enableEdgeToEdge()`), izin storage adaptif Android 10–16, `FileOpsEngine`, `ArchiveEngine`, `ChecksumEngine`, `ThumbnailCache`, `FilePreviewDialog`, `FileDetailsSheet`, dan 5 layar utama berbasis state nyata (`ArchiveAndFileOpsTest`).
 
 ---
 
@@ -133,10 +143,11 @@ Setiap tag rilis wajib melewati **gerbang CI otomatis** (`:core:model:test`, `te
 1. Buka **Lily Station** di Android 10+ (API 29+).
 2. Ketuk badge **Grant** atau tombol **Allow** pada kartu *Storage Access* untuk memberi izin pemindaian storage secara lokal.
 3. Setelah pemindaian selesai otomatis di background (`Dispatchers.IO`):
-   - Jelajahi folder & kategori di tab **Home**.
-   - Filter video/foto berdasarkan sumber atau tag di tab **Media**.
-   - Sesuaikan threshold *Cold Archive* dan aturan filter di tab **Backup**.
-   - Pantau dokumen penting dan status *Credentials Guard* di tab **Vault**.
+   - Pantau kapasitas, tools pembersih, kategori, dan folder teratas di tab **Home**.
+   - Kelola direktori, salin/pindah, ekstrak/kompres, dan pratinjau file secara langsung di tab **Files**.
+   - Filter video/foto/audio berdasarkan kategori, platform, atau `@creator`/`#tag` di tab **Media**.
+   - Kompres/ekstrak arsip nyata, jalankan *Smart Junk Cleaner* & *Duplicate Finder (SHA-256)*, dan atur rule scan di tab **Backup**.
+   - Kelola dokumen penting, kunci biometrik opsional, dan peringatan *Credentials Guard* di tab **Vault**.
 
 ---
 

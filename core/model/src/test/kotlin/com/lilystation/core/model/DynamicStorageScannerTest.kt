@@ -7,6 +7,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
 
 class DynamicStorageScannerTest {
 
@@ -85,6 +86,84 @@ class DynamicStorageScannerTest {
             "msgstore-2026-11-23.1.db.crypt14",
         )
         assertEquals("msgstore-2026-11-27.1.db.crypt14", DynamicStorageClassifier.selectLatestRollingDb(dbs))
+    }
+
+    @Test
+    fun indexesAudioDocsApksLargeAndJunkLists() {
+        val root = tempFolder.root
+        createFile(root, "Music/track.flac", 2048)
+        createFile(root, "Podcasts/episode.opus", 1024)
+        createFile(root, "Code/Main.kt", 640)
+        createFile(root, "Documents/spec.pdf", 3072)
+        createFile(root, "Installers/lily.apk", 4096)
+        createFile(root, "Installers/bundle.apks", 8192)
+        createFile(root, "Videos/big_clip.mp4", 16384)
+        createFile(root, "Downloads/partial.crdownload", 512)
+        createFile(root, "Downloads/Thumbs.db", 256)
+        createFile(root, "Empty/zero.dat", 0)
+        createFile(root, "Pictures/.nomedia", 0)
+
+        val customConfig = ScanRulesConfig(
+            coldArchiveThresholdBytes = 10_000L,
+            largeFileFloorBytes = 5_000L,
+        )
+        val progressEvents = mutableListOf<Pair<Int, String>>()
+        val result = StorageScanner.scan(root, config = customConfig) { count, folder ->
+            progressEvents.add(count to folder)
+        }
+
+        assertEquals(2, result.audioFiles.size)
+        assertEquals(2, result.docFiles.size)
+        assertEquals(2, result.apkFiles.size)
+        assertEquals(result.audioFiles, result.filesForCategory(FileCategory.AUDIO))
+        assertEquals(result.docFiles, result.filesForCategory(FileCategory.DOCUMENTS))
+        assertEquals(result.apkFiles, result.filesForCategory(FileCategory.APKS))
+
+        // largeFiles >= min(10_000, 5_000) = 5_000 sorted desc: 16384, 8192
+        assertEquals(listOf("big_clip.mp4", "bundle.apks"), result.largeFiles.map { it.fileName })
+
+        // junkFiles includes zero.dat, partial.crdownload, Thumbs.db, excludes .nomedia
+        val junkNames = result.junkFiles.map { it.fileName }.toSet()
+        assertTrue("partial.crdownload" in junkNames)
+        assertTrue("Thumbs.db" in junkNames)
+        assertTrue("zero.dat" in junkNames)
+        assertFalse(".nomedia" in junkNames)
+        assertTrue(progressEvents.isNotEmpty())
+    }
+
+    @Test
+    fun detectsExtensionsAndJunkCandidatesCorrectly() {
+        assertEquals(FileCategory.DOCUMENTS, DynamicStorageClassifier.detectCategory("Engine.kt"))
+        assertEquals(FileCategory.DOCUMENTS, DynamicStorageClassifier.detectCategory("config.toml"))
+        assertEquals(FileCategory.ARCHIVES, DynamicStorageClassifier.detectCategory("backup.tar.zst"))
+        assertEquals(FileCategory.APKS, DynamicStorageClassifier.detectCategory("app.xapk"))
+        assertEquals(FileCategory.AUDIO, DynamicStorageClassifier.detectCategory("voice.m4a"))
+        assertEquals(FileCategory.IMAGES, DynamicStorageClassifier.detectCategory("photo.heic"))
+        assertEquals(FileCategory.VIDEOS, DynamicStorageClassifier.detectCategory("movie.mkv"))
+
+        assertTrue(DynamicStorageClassifier.isJunkOrTempCandidate("/sdcard/Download/file.part", 1024))
+        assertTrue(DynamicStorageClassifier.isJunkOrTempCandidate("/sdcard/cache/item.bin", 512))
+        assertTrue(DynamicStorageClassifier.isJunkOrTempCandidate("/sdcard/notes.txt", 0))
+        assertFalse(DynamicStorageClassifier.isJunkOrTempCandidate("/sdcard/Pictures/.nomedia", 0))
+        assertFalse(DynamicStorageClassifier.isJunkOrTempCandidate("/sdcard/Documents/report.pdf", 2048))
+    }
+
+    @Test
+    fun handlesSymlinkCyclesWithoutInfiniteLoop() {
+        val root = tempFolder.root
+        val dirA = File(root, "dirA").apply { mkdirs() }
+        createFile(root, "dirA/sample.txt", 128)
+        val linkInside = File(dirA, "loopBack").toPath()
+        val linkCreated = runCatching {
+            Files.createSymbolicLink(linkInside, root.toPath())
+            true
+        }.getOrDefault(false)
+
+        val result = StorageScanner.scan(root)
+        assertEquals(1, result.totalScannedFiles)
+        if (linkCreated) {
+            assertEquals(1, result.docFiles.size)
+        }
     }
 
     private fun createFile(root: File, relPath: String, sizeBytes: Int) {

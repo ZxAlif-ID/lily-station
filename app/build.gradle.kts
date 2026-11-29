@@ -21,8 +21,8 @@ android {
         applicationId = "com.lilystation.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-alpha.1"
+        versionCode = 2
+        versionName = "0.2.0-alpha.1"
     }
 
     if (hasReleaseSigning) {
@@ -89,4 +89,11 @@ dependencies {
     implementation(libs.zip4j)
     implementation(libs.commons.compress)
     implementation(libs.tukaani.xz)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.zstd.jni) {
+        artifact {
+            type = "jar"
+        }
+    }
 }

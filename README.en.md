@@ -36,8 +36,9 @@
 Android storage quickly fragments across social downloads, camera rolls, documents, and large archives. **Lily Station** provides a clean, single-device personal workstation that:
 
 1. **Discovers Dynamically (Zero Hardcode):** scans any device storage layout automatically and groups files by type, size, and user-configurable rules.
-2. **Icon-First & Fluid:** built with **Material 3 Expressive**, Dynamic Color (Android 12+), spring-physics transitions, and a thumb-friendly 4-tab layout.
-3. **Modular & Maintainable:** cleanly split across pure-Kotlin scanning/classification (`:core:model`), UI design system (`:core:designsystem`), and app shell (`:app`).
+2. **Icon-First & Fluid:** built with **Material 3 Expressive**, Dynamic Color (Android 12+), spring-physics transitions, and a thumb-friendly **5-tab** layout (`Home`, `Files`, `Media`, `Backup`, `Vault`).
+3. **Built-in Previews & Real Archive Engine:** inspect images, audio, PDFs, text/code, APKs, and multi-format archives directly inside the app without leaving your workflow.
+4. **Modular & Maintainable:** cleanly split across pure-Kotlin scanning/classification (`:core:model`), UI design system (`:core:designsystem`), and file engines/previews/app shell (`:app`).
 
 ---
 
@@ -45,10 +46,19 @@ Android storage quickly fragments across social downloads, camera rolls, documen
 
 | Tab | Focus | Capabilities |
 |---|---|---|
-| **Home** | Dynamic Overview | • Animated segmented storage bar (*Media*, *Archive*, *Vault*)<br>• 4 live status cards populated directly from storage auto-scan<br>• Quick category chips (*Videos*, *Images*, *Audio*, *Docs*, *Archives*, *APKs*) & discovered folders |
-| **Media** | Unified Media Hub | • Aggregates media across folders without moving original files<br>• Real-time search + dynamic platform & `@creator` / `#tag` enrichment filters<br>• Duplicate copy detection (`(1)`) |
-| **Backup** | Compression & Rules | • Animated Material 3 wavy progress indicator<br>• Archive formats: **TAR.ZST** (`zstd-jni`), **7Z LZMA2**, **ZIP AES-256** (`zip4j`), and **RAR**<br>• Live rule toggles (Cold Archive threshold, 0-byte/cache filter, tag enrichment) |
-| **Vault** | Docs & Guardrails | • Auto-indexed documents, markdown notes, and configuration backups (`INSTANT_VAULT`)<br>• **Credentials Guard:** flags sensitive files (`cookies.txt`, `*apikey*`, `.pem`, `.key`) so they remain isolated from unencrypted sync |
+| **Home** | Dynamic Overview | • Redesigned `StorageOverviewCard` with real device capacity (`StatFs`), animated 3-segment bar (*Media*, *Archive*, *Vault*), and inline scan indicator<br>• 4 clickable status cards + **Smart Clean & Tools** row (*Large Files*, *Duplicates*, *Junk Cache*)<br>• Quick category chips (*Videos*, *Images*, *Audio*, *Docs*, *Archives*, *APKs* quick-installer sheet) & clickable discovered folders |
+| **Files** | Full File Manager | • Full internal storage directory browser with quick-jump chips, scrollable breadcrumbs, local filter search, and directory-up `BackHandler`<br>• Real async thumbnails (`ThumbnailCache` for images, videos, PDF page 0, and APK icons)<br>• Sorting (`Name`, `Size`, `Date`, `Type`), List/Grid toggle, Show Hidden, multi-select (`SelectionActionBar`), Copy/Move (*sticky Paste Here*), Rename, Create Folder, Share (`FileProvider`), Extract, and Delete |
+| **Media** | Unified Media Hub | • Aggregates videos, photos, and audio across folders without moving original files<br>• Real-time search + category, platform, and `@creator` / `#tag` filters<br>• Grid/List toggle with async thumbnails, tap to preview, long-press for details & checksums |
+| **Backup** | Archives & Cleaner | • Material 3 animated wavy scan bar + large files review (`largeFiles`)<br>• **Real Archive Engine:** Zip-Slip-safe compression & extraction for **TAR.ZST** (`zstd-jni`), **7Z LZMA2** (`commons-compress`), **ZIP AES-256** (`zip4j`), **TAR.XZ**, plus inspect/extract for **TAR.GZ / TGZ / TAR.BZ2 / TAR**<br>• **Smart Junk Cleaner** (0-byte/temp/cache) & 2-stage **Duplicate Finder (SHA-256)** + dynamic scan rules |
+| **Vault** | Docs & Security | • Auto-indexed vault items, documents, and configuration backups (`INSTANT_VAULT`)<br>• **Biometric Vault Lock:** optional device biometric/PIN gate (`BiometricPrompt`)<br>• **Credentials Guard:** expandable alert card for sensitive files (`cookies.txt`, `*apikey*`, `.pem`, `.key`) with built-in preview & MD5/SHA-256 verification |
+
+### Built-in Previews & File Details (`FilePreviewDialog` & `FileDetailsSheet`)
+- **Images:** pinch/double-tap zoom and drag pan with resolution & size overlay.
+- **Audio:** built-in `MediaPlayer` controls with Play/Pause, seek slider, and ±10s skip.
+- **PDF:** multi-page `PdfRenderer` viewer with page controls and pinch-to-zoom.
+- **Text & Code:** async reader up to 512 KB (`.md`, `.json`, `.kt`, `.py`, `.log`, `.yaml`, etc.) with *Copy All*.
+- **Archives & APKs:** archive entry browser with password unlock + *Extract…*, plus APK icon, version, SDK info, SHA-256, and **Install APK**.
+- **Details Sheet:** async folder sizing, R/W permissions, and streaming **MD5 + SHA-256** (`ChecksumEngine`) with one-tap copy.
 
 ---
 
@@ -56,13 +66,13 @@ Android storage quickly fragments across social downloads, camera rolls, documen
 
 ```mermaid
 flowchart LR
-    APP[":app<br/>Navigation + Screens + Runtime Permissions"] --> DS[":core:designsystem<br/>Material 3 Theme + LilyMotion + Components"]
+    APP[":app<br/>5-Tab UI + FileOpsEngine + ArchiveEngine + Preview/ThumbnailCache"] --> DS[":core:designsystem<br/>Material 3 Theme + LilyMotion + FileBrowserComponents"]
     APP --> MODEL[":core:model<br/>StorageScanner + DynamicStorageClassifier + MediaFilenameParser"]
 ```
 
-- **`:core:model`** — Pure Kotlin JVM module with zero Android framework coupling, verified via fast JUnit tests (`DynamicStorageScannerTest`).
-- **`:core:designsystem`** — `LilyStationTheme`, `LilyMotion`, `TierStatCard`, `StorageOverviewCard`, and `AnimatedWavyProgressBar`.
-- **`:app`** — `MainActivity` (`enableEdgeToEdge()`), adaptive Android 10–16 storage permissions, and 4 live screens.
+- **`:core:model`** — Pure Kotlin JVM module with zero Android framework coupling, covering dynamic scanning, category/tier classification, `isJunkOrTempCandidate`, and symlink-loop protection (`DynamicStorageScannerTest`).
+- **`:core:designsystem`** — `LilyStationTheme`, `LilyMotion`, `StorageOverviewCard`, `TierStatCard`, `AnimatedWavyProgressBar`, and file-browser primitives (`BreadcrumbPathBar`, `QuickJumpChipRow`, `FileListRow`, `FileGridTile`, `SelectionActionBar`, `EmptyStateCard`).
+- **`:app`** — `MainActivity` (`FragmentActivity` + `enableEdgeToEdge()`), adaptive Android 10–16 storage permissions, `FileOpsEngine`, `ArchiveEngine`, `ChecksumEngine`, `ThumbnailCache`, `FilePreviewDialog`, `FileDetailsSheet`, and 5 live screens (`ArchiveAndFileOpsTest`).
 
 ---
 
@@ -133,10 +143,11 @@ Every tagged release passes an **automated CI quality gate** (`:core:model:test`
 1. Launch **Lily Station** on Android 10+ (API 29+).
 2. Tap **Grant** / **Allow** to grant local storage scan access.
 3. Once background scanning (`Dispatchers.IO`) completes:
-   - Browse live storage tiers, categories, and top folders in **Home**.
-   - Search and filter discovered clips/photos by platform or `@creator`/`#tag` in **Media**.
-   - Adjust Cold Archive thresholds and smart-ignore rules in **Backup**.
-   - Inspect vault documents and **Credentials Guard** warnings in **Vault**.
+   - Monitor live capacity, smart tools, categories, and discovered folders in **Home**.
+   - Browse directories, copy/move, compress/extract, and preview files directly in **Files**.
+   - Search and filter discovered clips/photos/audio by category, platform, or `@creator`/`#tag` in **Media**.
+   - Run real multi-format archive compression/extraction, *Smart Junk Cleaner*, *SHA-256 Duplicate Finder*, and rule toggles in **Backup**.
+   - Inspect vault documents, optional biometric lock, and **Credentials Guard** warnings in **Vault**.
 
 ---
 

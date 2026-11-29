@@ -1,5 +1,6 @@
 package com.lilystation.core.designsystem.component
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -7,6 +8,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,6 +20,8 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -22,12 +29,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -130,6 +136,7 @@ fun TierStatCard(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = badge,
@@ -142,18 +149,31 @@ fun TierStatCard(
     }
 }
 
+/**
+ * Clean capacity overview: header, animated 3-segment bar, wrapped legend pills and an
+ * optional inline scan progress area. Contains no action buttons (sync lives in the app bar).
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StorageOverviewCard(
     mediaRatio: Float,
     archiveRatio: Float,
     vaultRatio: Float,
-    summaryText: String,
-    onSyncClick: () -> Unit,
+    mediaLabel: String,
+    archiveLabel: String,
+    vaultLabel: String,
+    deviceStorageLabel: String,
     modifier: Modifier = Modifier,
+    isScanning: Boolean = false,
+    scanProgressText: String? = null,
 ) {
-    val animMedia by animateFloatAsState(mediaRatio, LilyMotion.GentleSpring, label = "mediaBar")
-    val animArchive by animateFloatAsState(archiveRatio, LilyMotion.GentleSpring, label = "archiveBar")
-    val animVault by animateFloatAsState(vaultRatio, LilyMotion.GentleSpring, label = "vaultBar")
+    val animMedia by animateFloatAsState(mediaRatio.coerceAtLeast(0f), LilyMotion.GentleSpring, label = "mediaBar")
+    val animArchive by animateFloatAsState(archiveRatio.coerceAtLeast(0f), LilyMotion.GentleSpring, label = "archiveBar")
+    val animVault by animateFloatAsState(vaultRatio.coerceAtLeast(0f), LilyMotion.GentleSpring, label = "vaultBar")
+
+    val mediaColor = MaterialTheme.colorScheme.primary
+    val archiveColor = MaterialTheme.colorScheme.secondary
+    val vaultColor = MaterialTheme.colorScheme.tertiary
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -162,62 +182,147 @@ fun StorageOverviewCard(
         tonalElevation = 3.dp,
     ) {
         Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            // Header: icon + title + capacity pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Storage,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Text(
+                    text = "Storage",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = CircleShape,
+                    ) {
+                        Text(
+                            text = deviceStorageLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+
+            // Segmented bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(14.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                if (animMedia > 0.01f) {
-                    Box(
-                        modifier = Modifier
-                            .weight(animMedia)
-                            .fillMaxHeight()
-                            .background(MaterialTheme.colorScheme.primary),
-                    )
+                val total = animMedia + animArchive + animVault
+                val remainder = (1f - total).coerceAtLeast(0f)
+                if (animMedia > 0.005f) {
+                    Box(Modifier.weight(animMedia).fillMaxHeight().background(mediaColor))
                 }
-                if (animArchive > 0.01f) {
-                    Box(
-                        modifier = Modifier
-                            .weight(animArchive)
-                            .fillMaxHeight()
-                            .background(MaterialTheme.colorScheme.secondary),
-                    )
+                if (animArchive > 0.005f) {
+                    Box(Modifier.weight(animArchive).fillMaxHeight().background(archiveColor))
                 }
-                if (animVault > 0.01f) {
-                    Box(
-                        modifier = Modifier
-                            .weight(animVault)
-                            .fillMaxHeight()
-                            .background(MaterialTheme.colorScheme.tertiary),
-                    )
+                if (animVault > 0.005f) {
+                    Box(Modifier.weight(animVault).fillMaxHeight().background(vaultColor))
+                }
+                if (remainder > 0.005f) {
+                    Spacer(Modifier.weight(remainder).fillMaxHeight())
                 }
             }
 
-            Row(
+            // Legend pills
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = summaryText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FilledTonalButton(onClick = onSyncClick) {
-                    Icon(
-                        imageVector = Icons.Rounded.Sync,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("Sync")
+                StorageLegendPill("Media", mediaLabel, mediaColor)
+                StorageLegendPill("Archive", archiveLabel, archiveColor)
+                StorageLegendPill("Vault", vaultLabel, vaultColor)
+            }
+
+            AnimatedVisibility(
+                visible = isScanning,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AnimatedWavyProgressBar(progress = 0.6f)
+                    if (!scanProgressText.isNullOrBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = CircleShape,
+                        ) {
+                            Text(
+                                text = scanProgressText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun StorageLegendPill(
+    name: String,
+    value: String,
+    dotColor: Color,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = CircleShape,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+            Text(
+                text = "$name: $value",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -234,7 +339,7 @@ fun IconFilterChip(
         modifier = modifier,
         selected = selected,
         onClick = onClick,
-        label = { Text(label, maxLines = 1) },
+        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingIcon = {
             Icon(
                 imageVector = icon,
@@ -251,7 +356,7 @@ fun AnimatedWavyProgressBar(
     progress: Float,
     modifier: Modifier = Modifier,
     activeColor: Color = MaterialTheme.colorScheme.primary,
-    trackColor: Color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.22f),
+    trackColor: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f),
 ) {
     val clamped = progress.coerceIn(0f, 1f)
     val animatedProgress by animateFloatAsState(
@@ -281,8 +386,8 @@ fun AnimatedWavyProgressBar(
         // Inactive straight track
         drawLine(
             color = trackColor,
-            start = androidx.compose.ui.geometry.Offset(splitX, centerY),
-            end = androidx.compose.ui.geometry.Offset(size.width, centerY),
+            start = Offset(splitX, centerY),
+            end = Offset(size.width, centerY),
             strokeWidth = 4.dp.toPx(),
             cap = StrokeCap.Round,
         )
