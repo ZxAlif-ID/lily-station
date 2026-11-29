@@ -422,7 +422,7 @@ fun FileGridTile(
                 }
 
                 // Selection indicator (top-end): ring in selection mode, filled check when selected.
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = selectionMode || selected,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
