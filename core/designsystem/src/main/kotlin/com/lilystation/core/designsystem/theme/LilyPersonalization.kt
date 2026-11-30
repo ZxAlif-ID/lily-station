@@ -46,6 +46,7 @@ enum class NavLabelMode(val label: String) {
 @Immutable
 data class LilyPersonalization(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val amoledBlack: Boolean = false,
     val colorPreset: ColorPreset = ColorPreset.LILAC,
     val accentIntensity: AccentIntensity = AccentIntensity.BALANCED,
     val cornerStyle: CornerStyle = CornerStyle.ROUNDED,
@@ -138,6 +139,7 @@ private fun hslToColor(hsl: FloatArray, alpha: Float): Color {
 object LilyPersonalizationStore {
     private const val PREFS_NAME = "lily_personalization"
     private const val KEY_THEME_MODE = "theme_mode"
+    private const val KEY_AMOLED_BLACK = "amoled_black"
     private const val KEY_COLOR_PRESET = "color_preset"
     private const val KEY_ACCENT_INTENSITY = "accent_intensity"
     private const val KEY_CORNER_STYLE = "corner_style"
@@ -152,6 +154,7 @@ object LilyPersonalizationStore {
         val defaults = LilyPersonalization()
         return LilyPersonalization(
             themeMode = parseEnum(prefs.getString(KEY_THEME_MODE, null), defaults.themeMode),
+            amoledBlack = prefs.getBoolean(KEY_AMOLED_BLACK, defaults.amoledBlack),
             colorPreset = parseEnum(prefs.getString(KEY_COLOR_PRESET, null), defaults.colorPreset),
             accentIntensity = parseEnum(prefs.getString(KEY_ACCENT_INTENSITY, null), defaults.accentIntensity),
             cornerStyle = parseEnum(prefs.getString(KEY_CORNER_STYLE, null), defaults.cornerStyle),
@@ -167,6 +170,7 @@ object LilyPersonalizationStore {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().apply {
             putString(KEY_THEME_MODE, value.themeMode.name)
+            putBoolean(KEY_AMOLED_BLACK, value.amoledBlack)
             putString(KEY_COLOR_PRESET, value.colorPreset.name)
             putString(KEY_ACCENT_INTENSITY, value.accentIntensity.name)
             putString(KEY_CORNER_STYLE, value.cornerStyle.name)

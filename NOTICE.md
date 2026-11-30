@@ -11,6 +11,7 @@ This product includes software developed for **Lily Station**, licensed under th
 Lily Station gratefully acknowledges the following open-source projects and design systems whose ideas helped shape its UI architecture and motion design:
 
 - **[Liliya2727/AZenith](https://github.com/Liliya2727/AZenith)** (*Apache License 2.0*) — Inspiration for the Material 3 Expressive personalization workflow: color scheme presets, HSL accent intensity scaling, corner style presets, staged live-preview `Save / Discard` confirmation bar, floating pill navigation dock patterns, and custom home media banner support.
+- **[mornyeapp/Mornye](https://github.com/mornyeapp/Mornye)** (*AGPL-3.0, conceptual UI/UX inspiration only*) — Inspiration for clean-room pure-Kotlin/Compose + Media3 audio UX concepts (AMOLED Pure Black option, swipeable album artwork & mini-player bar, audio format/bitrate/sample-rate pill badge, up-next queue sheet, and sleep timer). Zero code or visual assets were copied from Mornye; all Kotlin/Compose implementation in Lily Station is original under Apache License 2.0.
 - **Material Design 3 Expressive** — Tonal surface hierarchy, dynamic color tokens (Android 12+), and pill-shaped containers.
 - **ColorOS 17 Motion Concepts** — Calibrated spring physics (`LilyMotion`) and interruptible swipe-to-dismiss gallery interactions.
 
@@ -25,7 +26,7 @@ Lily Station bundles or builds upon the following open-source libraries:
 | AndroidX Core / Fragment / Activity / Lifecycle / WorkManager | Apache-2.0 | Edge-to-edge Activity host, lifecycle, background work, permissions |
 | Jetpack Compose & Material 3 | Apache-2.0 | Declarative UI, animations, `HorizontalPager`, Material icons |
 | AndroidX Biometric (`androidx.biometric`) | Apache-2.0 | Hardware-backed biometric / device credential prompt for Vault |
-| AndroidX Media3 (`media3-exoplayer`, `media3-ui`) | Apache-2.0 | Hardware-accelerated in-app video playback |
+| AndroidX Media3 (`media3-exoplayer`, `media3-session`, `media3-ui`) | Apache-2.0 | Hardware-accelerated video playback & background MediaSession audio notifications |
 | Apache Commons Compress | Apache-2.0 | 7z (LZMA2) & TAR family archive inspection and extraction |
 | Zip4j | Apache-2.0 | AES-256 encrypted ZIP archive creation & extraction |
 | `zstd-jni` | BSD-2-Clause | Native Zstandard (`.tar.zst`) streaming compression |

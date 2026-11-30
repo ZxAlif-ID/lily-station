@@ -370,6 +370,30 @@ fun AppearanceScreen(
                                                 )
                                             }
                                         }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "AMOLED Pure Black",
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    fontWeight = FontWeight.Medium,
+                                                )
+                                                Text(
+                                                    text = "Pure #000000 surfaces in Dark Mode",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            Switch(
+                                                checked = current.amoledBlack,
+                                                onCheckedChange = {
+                                                    updateDraft(current.copy(amoledBlack = it))
+                                                },
+                                            )
+                                        }
                                     }
                                 },
                                 {

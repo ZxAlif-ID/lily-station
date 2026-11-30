@@ -2,6 +2,23 @@
 
 Semua perubahan penting pada proyek **Lily Station** dicatat di berkas ini.
 
+## [0.4.0-alpha.5] - 2026-11-30
+
+### Added
+- **Clean-Room Media3 Audio Pro (`LilyAudioPlaybackService`, `GlobalAudioPlayer`, `AudioPreviewPane`):**
+  - **System Media Notification & Lockscreen Controls:** Layanan foreground `MediaSessionService` (`foregroundServiceType="mediaPlayback"`) dengan izin notifikasi Android 13+, kontrol play/pause/next/prev bawaan Android & Bluetooth, serta fallback lokal aman.
+  - **Auto-Queue & Swipe Track Switching:** Memutar lagu dari `Files` atau `Media` otomatis memuat antrean folder/daftar; geser kiri/kanan pada sampul album (`HorizontalPager`) maupun `PersistentMiniAudioBar` untuk lompat lagu langsung.
+  - **Embedded Artwork, Audio Spec Pill, Queue Sheet & Sleep Timer:** Ekstraksi cover art + gradien latar dinamis, badge codec/bitrate/sample-rate (`FLAC · kbps · kHz`), kontrol Shuffle/Repeat, sheet antrean *Up Next*, serta *Sleep Timer* (15m / 30m / 60m / akhir lagu).
+- **AMOLED Pure Black Mode (`LilyPersonalization`, `LilyTheme`, `AppearanceScreen`):** Opsi permukaan `#000000` sejati saat Mode Gelap aktif.
+- **Media Hub Albums Browser (`MediaScreen`):** Mode **Albums** 2 kolom per folder media (cover thumbnail + jumlah item) melengkapi timeline *All / Videos / Images / Audio*.
+- **Vault Inline Search & Quick Trash (`VaultScreen`):** Bilah pencarian dokumen/konfigurasi di dalam tab Vault + tombol cepat pindah ke Recycle Bin pada daftar *Credentials Guard*.
+
+### Changed
+- **Global Chrome Declutter (`LilyStationApp`):** Merapikan TopAppBar menjadi header 3-bagian yang tenang (`Title + status ●`, `Search` kontekstual, dan menu `⋮` untuk Rescan), plus gradasi *bottom edge scrim* di belakang dock kaca cair.
+- **Icon-First Home Dashboard (`HomeScreen`):** Memadatkan 4 kartu pilar, mengganti strip tool `3+2` menjadi **1 baris 5 ikon bulat simetris** (`Large`, `Dupes`, `Junk`, `Trash`, `APKs`), menghapus duplikasi blok teks *Treemap*, dan menyatukannya menjadi daftar **`Top Folders`** lengkap dengan *progress bar* proporsional.
+- **Files Unified Path & Places Switcher (`FilesExplorerScreen`):** Menghapus tumpukan bar atas (`QuickJumpChipRow` + chip `Internal` ganda) menjadi **1 baris Path Switcher interaktif** (`[📱 Internal ▾] › Subfolder`) yang sekaligus memuat *Quick Places*, volume SD/USB OTG, dan *Pinned Folders*.
+- **Backup Segmented Sub-Tabs & Scroll Fix (`BackupArchiveScreen`):** Memecah 10 kartu bertumpuk menjadi 2 sub-tab fokus (**`Clean & Intel`** | **`Archive & Rules`**), menambah *shortcut APK Extractor*, membatasi daftar awal `Large Files` (top 5 + ekspansi), memperbaiki bug indeks scroll shortcut dari `Home`, dan menghapus tombol placeholder non-aktif.
+
 ## [0.4.0-alpha.4] - 2026-11-30
 
 ### Added

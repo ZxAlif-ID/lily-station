@@ -4,6 +4,7 @@ import android.os.Environment
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,15 +24,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Unarchive
@@ -85,9 +85,15 @@ import java.io.File
 
 enum class BackupSectionTarget {
     OVERVIEW,
+    ARCHIVES,
     LARGE_FILES,
     DUPLICATES,
     JUNK_CLEANER,
+}
+
+private enum class BackupSubTab(val label: String) {
+    CLEAN("Clean & Intel"),
+    ARCHIVE("Archive & Rules"),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -112,11 +118,15 @@ fun BackupArchiveScreen(
     trashCount: Int = 0,
     trashBytes: Long = 0L,
     onOpenTrash: () -> Unit = {},
+    onOpenApkExtractor: () -> Unit = {},
     onMoveToTrash: (List<File>) -> Unit = {},
     bottomBarPadding: Dp = 0.dp,
 ) {
     val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
+    val cleanListState = rememberLazyListState()
+    val archiveListState = rememberLazyListState()
+    var activeSubTab by remember { mutableStateOf(BackupSubTab.CLEAN) }
+    var showAllLargeFiles by remember { mutableStateOf(false) }
     var selectedFormat by remember { mutableStateOf(ArchiveFormat.TAR_ZST) }
     val strictArchiveThreshold = scanConfig.coldArchiveThresholdBytes <= 100L * 1024L * 1024L
 
@@ -148,204 +158,115 @@ fun BackupArchiveScreen(
     val archiveFiles = scanResult?.archiveFiles.orEmpty()
 
     LaunchedEffect(focusSection, hasStorageAccess) {
-        val baseIndex = when (focusSection) {
-            BackupSectionTarget.OVERVIEW -> null
-            BackupSectionTarget.JUNK_CLEANER -> 2
-            BackupSectionTarget.DUPLICATES -> 3
-            BackupSectionTarget.LARGE_FILES -> 4
+        if (focusSection == BackupSectionTarget.OVERVIEW) return@LaunchedEffect
+        val offset = if (hasStorageAccess) 0 else 1
+        when (focusSection) {
+            BackupSectionTarget.ARCHIVES -> {
+                activeSubTab = BackupSubTab.ARCHIVE
+                kotlinx.coroutines.delay(50L)
+                archiveListState.animateScrollToItem(0)
+            }
+            BackupSectionTarget.JUNK_CLEANER -> {
+                activeSubTab = BackupSubTab.CLEAN
+                kotlinx.coroutines.delay(50L)
+                cleanListState.animateScrollToItem(offset + 0)
+                showJunkPreview = true
+            }
+            BackupSectionTarget.DUPLICATES -> {
+                activeSubTab = BackupSubTab.CLEAN
+                kotlinx.coroutines.delay(50L)
+                cleanListState.animateScrollToItem(offset + 1)
+            }
+            BackupSectionTarget.LARGE_FILES -> {
+                activeSubTab = BackupSubTab.CLEAN
+                kotlinx.coroutines.delay(50L)
+                cleanListState.animateScrollToItem(offset + 5)
+            }
+            BackupSectionTarget.OVERVIEW -> Unit
         }
-        if (baseIndex != null) {
-            val offset = if (hasStorageAccess) 0 else 1
-            listState.animateScrollToItem(baseIndex + offset)
-            if (focusSection == BackupSectionTarget.JUNK_CLEANER) showJunkPreview = true
-            onClearFocusSection()
-        }
+        onClearFocusSection()
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + bottomBarPadding),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        if (!hasStorageAccess) {
-            item {
-                StorageAccessBannerCard(onRequestPermission = onRequestPermission)
-            }
-        }
-
-        // 0. Scan Progress Hero Card
-        item {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = MaterialTheme.shapes.extraLarge,
-                modifier = Modifier.fillMaxWidth(),
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Segmented Sub-Tab Switcher + Compact Index Status Strip
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = CircleShape,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                BackupSubTab.entries.forEach { tab ->
+                    val selected = activeSubTab == tab
+                    Surface(
+                        onClick = { activeSubTab = tab },
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        shape = CircleShape,
+                        modifier = Modifier.weight(1f),
                     ) {
-                        Text(
-                            text = if (isScanning) "Auto-Scanning Storage" else "Dynamic Index Ready",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                        Surface(
-                            color = MaterialTheme.colorScheme.primary,
-                            shape = CircleShape,
+                        Box(
+                            modifier = Modifier.padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = if (isScanning) "$scanProgressCount" else "${scanResult?.totalScannedFiles ?: 0}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
                             )
                         }
                     }
+                }
+            }
+        }
 
-                    AnimatedWavyProgressBar(
-                        progress = if (isScanning) 0.58f else if (scanResult != null) 1f else 0.1f,
-                        active = isScanning,
-                        activeColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-
+        if (isScanning) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 6.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Text(
-                        text = if (isScanning) {
-                            "Folder: ${scanFolderLabel.ifBlank { "Root" }}"
-                        } else {
-                            "${selectedFormat.label} • ${archiveFiles.size} archives • ${scanResult?.duplicateCount ?: 0} potential dupes"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                        text = "Indexing $scanProgressCount files${if (scanFolderLabel.isNotBlank()) " · $scanFolderLabel" else ""}",
+                        style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    AnimatedWavyProgressBar(
+                        progress = 0.58f,
+                        active = true,
+                        activeColor = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
         }
 
-        // 1. Compression & Extraction Engine
-        item {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                shape = MaterialTheme.shapes.extraLarge,
-                modifier = Modifier.fillMaxWidth(),
+        if (activeSubTab == BackupSubTab.CLEAN) {
+            LazyColumn(
+                state = cleanListState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 16.dp + bottomBarPadding),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Compression Engine",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "${archiveFiles.size} archives",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        listOf(
-                            ArchiveFormat.TAR_ZST,
-                            ArchiveFormat.SEVEN_Z,
-                            ArchiveFormat.ZIP,
-                            ArchiveFormat.TAR_XZ,
-                        ).forEach { format ->
-                            IconFilterChip(
-                                label = format.label,
-                                icon = Icons.Rounded.FolderZip,
-                                selected = selectedFormat == format,
-                                onClick = { selectedFormat = format },
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Button(
-                            onClick = { showSourcePickerSheet = true },
-                            enabled = hasStorageAccess,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(Icons.Rounded.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Compress...", maxLines = 1)
-                        }
-                        OutlinedButton(
-                            onClick = { showExtractPickerSheet = true },
-                            enabled = hasStorageAccess && archiveFiles.isNotEmpty(),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(Icons.Rounded.Unarchive, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Extract...", maxLines = 1)
-                        }
-                    }
-
-                    if (archiveFiles.isNotEmpty()) {
-                        Surface(
-                            onClick = { showArchivesExpanded = !showArchivesExpanded },
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "Indexed Archives (${archiveFiles.size})",
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                                Icon(
-                                    imageVector = if (showArchivesExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                    contentDescription = null,
-                                )
-                            }
-                        }
-
-                        AnimatedVisibility(visible = showArchivesExpanded) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                archiveFiles.take(15).forEach { item ->
-                                    val file = remember(item.path) { File(item.path) }
-                                    val colorScheme = MaterialTheme.colorScheme
-                                    FileListRow(
-                                        title = item.fileName,
-                                        subtitle = item.folderPath,
-                                        trailingMeta = formatBytes(item.sizeBytes),
-                                        icon = categoryIcon(item.category),
-                                        iconTint = categoryTint(item.category, colorScheme),
-                                        onClick = { onPreviewFile(file) },
-                                        onLongClick = { onShowDetails(file) },
-                                        onMoreClick = { onShowDetails(file) },
-                                    )
-                                }
-                            }
-                        }
+                if (!hasStorageAccess) {
+                    item {
+                        StorageAccessBannerCard(onRequestPermission = onRequestPermission)
                     }
                 }
-            }
-        }
 
         // 2. Smart Junk Cleaner Card
         item {
@@ -839,102 +760,291 @@ fun BackupArchiveScreen(
             }
         }
 
-        // 5. Large Files Review
-        item {
-            Text(
-                text = "Large Files (${largeFiles.size})",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+                // 5. Large Files Review (clean top-5 preview + Show all toggle)
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Large Files (${largeFiles.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (largeFiles.size > 5) {
+                            TextButton(onClick = { showAllLargeFiles = !showAllLargeFiles }) {
+                                Text(if (showAllLargeFiles) "Collapse" else "Show all (${largeFiles.size.coerceAtMost(25)})")
+                            }
+                        }
+                    }
+                }
 
-        if (largeFiles.isEmpty()) {
-            item {
-                EmptyStateCard(
-                    icon = Icons.Rounded.Inventory2,
-                    title = "No large files flagged",
-                    subtitle = "Files larger than 50 MB or your cold-archive threshold appear here for quick offload or cleanup.",
-                )
+                if (largeFiles.isEmpty()) {
+                    item {
+                        EmptyStateCard(
+                            icon = Icons.Rounded.Inventory2,
+                            title = "No large files flagged",
+                            subtitle = "Files larger than 50 MB or your cold-archive threshold appear here for quick offload or cleanup.",
+                        )
+                    }
+                } else {
+                    val visibleLarge = if (showAllLargeFiles) largeFiles.take(25) else largeFiles.take(5)
+                    items(
+                        items = visibleLarge,
+                        key = { it.path },
+                        contentType = { "largeFile" },
+                    ) { item ->
+                        val file = remember(item.path) { File(item.path) }
+                        val colorScheme = MaterialTheme.colorScheme
+                        FileListRow(
+                            title = item.fileName,
+                            subtitle = item.folderPath,
+                            trailingMeta = formatBytes(item.sizeBytes),
+                            icon = categoryIcon(item.category),
+                            iconTint = categoryTint(item.category, colorScheme),
+                            thumbnail = thumbnailSlotFor(file, lastModifiedMs = item.lastModifiedMs, targetPx = 144),
+                            onClick = { onPreviewFile(file) },
+                            onLongClick = { onShowDetails(file) },
+                            onMoreClick = { onShowDetails(file) },
+                        )
+                    }
+                }
             }
         } else {
-            items(
-                items = largeFiles.take(25),
-                key = { it.path },
-                contentType = { "largeFile" },
-            ) { item ->
-                val file = remember(item.path) { File(item.path) }
-                val colorScheme = MaterialTheme.colorScheme
-                FileListRow(
-                    title = item.fileName,
-                    subtitle = item.folderPath,
-                    trailingMeta = formatBytes(item.sizeBytes),
-                    icon = categoryIcon(item.category),
-                    iconTint = categoryTint(item.category, colorScheme),
-                    thumbnail = thumbnailSlotFor(file, lastModifiedMs = item.lastModifiedMs, targetPx = 144),
-                    onClick = { onPreviewFile(file) },
-                    onLongClick = { onShowDetails(file) },
-                    onMoreClick = { onShowDetails(file) },
-                )
-            }
-        }
-
-        // 5. Scan Rules
-        item {
-            Text(
-                text = "Scan Rules",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                RuleToggleRow(
-                    title = "Platform Tag Parser",
-                    subtitle = "Auto-extract @creator, #tags, and duplicates",
-                    checked = scanConfig.enablePlatformEnrichment,
-                    onCheckedChange = {
-                        onUpdateConfig(scanConfig.copy(enablePlatformEnrichment = it))
-                    },
-                )
-                RuleToggleRow(
-                    title = "Ignore 0-Byte & Cache",
-                    subtitle = "Skip .thumbnails, .tmp, .part, .nomedia",
-                    checked = scanConfig.ignoreZeroByteFiles,
-                    onCheckedChange = {
-                        onUpdateConfig(scanConfig.copy(ignoreZeroByteFiles = it))
-                    },
-                )
-                RuleToggleRow(
-                    title = "Strict Cold Archive (100 MB)",
-                    subtitle = "Offload files >= 100 MB (default 300 MB)",
-                    checked = strictArchiveThreshold,
-                    onCheckedChange = { strict ->
-                        val threshold = if (strict) 100L * 1024L * 1024L else 300L * 1024L * 1024L
-                        onUpdateConfig(scanConfig.copy(coldArchiveThresholdBytes = threshold))
-                    },
-                )
-            }
-        }
-
-        // 6. Remote / External Targets
-        item {
-            Text(
-                text = "Offload Targets",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            LazyColumn(
+                state = archiveListState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 16.dp + bottomBarPadding),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                TargetPill("SFTP", Icons.Rounded.Dns, Modifier.weight(1f)) {
-                    onShowMessage("SFTP offload target coming in a future release")
+                if (!hasStorageAccess) {
+                    item {
+                        StorageAccessBannerCard(onRequestPermission = onRequestPermission)
+                    }
                 }
-                TargetPill("Rclone", Icons.Rounded.Cloud, Modifier.weight(1f)) {
-                    onShowMessage("Rclone cloud sync target coming in a future release")
+
+                // 0. Compression & Extraction Engine
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = MaterialTheme.shapes.extraLarge,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Compression Engine",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "${archiveFiles.size} archives",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                listOf(
+                                    ArchiveFormat.TAR_ZST,
+                                    ArchiveFormat.SEVEN_Z,
+                                    ArchiveFormat.ZIP,
+                                    ArchiveFormat.TAR_XZ,
+                                ).forEach { format ->
+                                    IconFilterChip(
+                                        label = format.label,
+                                        icon = Icons.Rounded.FolderZip,
+                                        selected = selectedFormat == format,
+                                        onClick = { selectedFormat = format },
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Button(
+                                    onClick = { showSourcePickerSheet = true },
+                                    enabled = hasStorageAccess,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Rounded.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Compress...", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { showExtractPickerSheet = true },
+                                    enabled = hasStorageAccess && archiveFiles.isNotEmpty(),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Rounded.Unarchive, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Extract...", maxLines = 1)
+                                }
+                            }
+
+                            if (archiveFiles.isNotEmpty()) {
+                                Surface(
+                                    onClick = { showArchivesExpanded = !showArchivesExpanded },
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    shape = MaterialTheme.shapes.medium,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "Indexed Archives (${archiveFiles.size})",
+                                            style = MaterialTheme.typography.labelLarge,
+                                        )
+                                        Icon(
+                                            imageVector = if (showArchivesExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = null,
+                                        )
+                                    }
+                                }
+
+                                AnimatedVisibility(visible = showArchivesExpanded) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        archiveFiles.take(15).forEach { item ->
+                                            val file = remember(item.path) { File(item.path) }
+                                            val colorScheme = MaterialTheme.colorScheme
+                                            FileListRow(
+                                                title = item.fileName,
+                                                subtitle = item.folderPath,
+                                                trailingMeta = formatBytes(item.sizeBytes),
+                                                icon = categoryIcon(item.category),
+                                                iconTint = categoryTint(item.category, colorScheme),
+                                                onClick = { onPreviewFile(file) },
+                                                onLongClick = { onShowDetails(file) },
+                                                onMoreClick = { onShowDetails(file) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-                TargetPill("USB OTG", Icons.Rounded.Usb, Modifier.weight(1f)) {
-                    onShowMessage("Connect a USB OTG drive to export archives via Files")
+
+                // 1. APK Extractor Shortcut Card
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = MaterialTheme.shapes.extraLarge,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.InstallMobile,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "APK Extractor",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "Export installed apps to /sdcard/Lily/APK-Backups/",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            FilledTonalButton(onClick = onOpenApkExtractor) {
+                                Text("Open")
+                            }
+                        }
+                    }
+                }
+
+                // 2. Scan Rules
+                item {
+                    Text(
+                        text = "Scan Rules",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        RuleToggleRow(
+                            title = "Platform Tag Parser",
+                            subtitle = "Auto-extract @creator, #tags, and duplicates",
+                            checked = scanConfig.enablePlatformEnrichment,
+                            onCheckedChange = {
+                                onUpdateConfig(scanConfig.copy(enablePlatformEnrichment = it))
+                            },
+                        )
+                        RuleToggleRow(
+                            title = "Ignore 0-Byte & Cache",
+                            subtitle = "Skip .thumbnails, .tmp, .part, .nomedia",
+                            checked = scanConfig.ignoreZeroByteFiles,
+                            onCheckedChange = {
+                                onUpdateConfig(scanConfig.copy(ignoreZeroByteFiles = it))
+                            },
+                        )
+                        RuleToggleRow(
+                            title = "Strict Cold Archive (100 MB)",
+                            subtitle = "Offload files >= 100 MB (default 300 MB)",
+                            checked = strictArchiveThreshold,
+                            onCheckedChange = { strict ->
+                                val threshold = if (strict) 100L * 1024L * 1024L else 300L * 1024L * 1024L
+                                onUpdateConfig(scanConfig.copy(coldArchiveThresholdBytes = threshold))
+                            },
+                        )
+                    }
+                }
+
+                // 3. External USB OTG Storage
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = MaterialTheme.shapes.extraLarge,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Usb,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "USB OTG & External Storage",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "Plug in a USB drive or SD card and switch volume in Files",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1196,30 +1306,6 @@ private fun RuleToggleRow(
                 )
             }
             Switch(checked = checked, onCheckedChange = onCheckedChange)
-        }
-    }
-}
-
-@Composable
-private fun TargetPill(
-    label: String,
-    icon: ImageVector,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = MaterialTheme.shapes.large,
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(icon, contentDescription = label, tint = MaterialTheme.colorScheme.primary)
-            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
         }
     }
 }

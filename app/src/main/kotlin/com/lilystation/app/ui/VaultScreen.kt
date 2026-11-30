@@ -4,8 +4,13 @@ import android.content.Context
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,7 +25,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -28,10 +36,12 @@ import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -44,6 +54,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -70,10 +81,12 @@ fun VaultScreen(
     hasStorageAccess: Boolean,
     scanResult: StorageScanResult?,
     isVaultUnlocked: Boolean,
+    searchVisible: Boolean = false,
     onSetVaultUnlocked: (Boolean) -> Unit,
     onRequestPermission: () -> Unit,
     onPreviewFile: (File) -> Unit,
     onShowDetails: (File) -> Unit,
+    onMoveToTrash: (List<File>) -> Unit = {},
     onShowMessage: (String) -> Unit,
     bottomBarPadding: Dp = 0.dp,
 ) {
@@ -86,11 +99,28 @@ fun VaultScreen(
     }
     var activeFilter by remember { mutableStateOf(VaultFilterTab.VAULT) }
     var sensitiveExpanded by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
 
     val vaultFiles = scanResult?.vaultFiles.orEmpty()
     val docFiles = scanResult?.docFiles.orEmpty()
     val sensitiveFiles = scanResult?.sensitiveFiles.orEmpty()
     val sensitiveCount = sensitiveFiles.size
+
+    val rawDisplayedFiles = when (activeFilter) {
+        VaultFilterTab.VAULT -> vaultFiles
+        VaultFilterTab.DOCS -> docFiles
+        VaultFilterTab.SENSITIVE -> sensitiveFiles
+    }
+    val displayedFiles = remember(rawDisplayedFiles, searchQuery) {
+        if (searchQuery.isBlank()) {
+            rawDisplayedFiles
+        } else {
+            rawDisplayedFiles.filter {
+                it.fileName.contains(searchQuery, ignoreCase = true) ||
+                    it.folderPath.contains(searchQuery, ignoreCase = true)
+            }
+        }
+    }
 
     val canUseBiometric = remember(context) {
         runCatching {
@@ -368,15 +398,88 @@ fun VaultScreen(
                         ) {
                             sensitiveFiles.take(15).forEach { item ->
                                 val file = remember(item.path) { File(item.path) }
-                                FileListRow(
-                                    title = item.fileName,
-                                    subtitle = item.relativePath,
-                                    trailingMeta = formatBytes(item.sizeBytes),
-                                    icon = Icons.Rounded.Key,
-                                    iconTint = MaterialTheme.colorScheme.error,
-                                    onClick = { onPreviewFile(file) },
-                                    onLongClick = { onShowDetails(file) },
-                                    onMoreClick = { onShowDetails(file) },
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        FileListRow(
+                                            title = item.fileName,
+                                            subtitle = item.relativePath,
+                                            trailingMeta = formatBytes(item.sizeBytes),
+                                            icon = Icons.Rounded.Key,
+                                            iconTint = MaterialTheme.colorScheme.error,
+                                            onClick = { onPreviewFile(file) },
+                                            onLongClick = { onShowDetails(file) },
+                                            onMoreClick = { onShowDetails(file) },
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onMoveToTrash(listOf(file)) },
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Move exposed file to Trash",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Inline Search Pill for Vault & Docs
+        if (searchVisible || searchQuery.isNotEmpty()) {
+            item(key = "vaultSearchPill") {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = "Filter documents & configs...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.size(22.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Clear filter",
+                                    modifier = Modifier.size(16.dp),
                                 )
                             }
                         }
@@ -410,12 +513,6 @@ fun VaultScreen(
                     onClick = { activeFilter = VaultFilterTab.SENSITIVE },
                 )
             }
-        }
-
-        val displayedFiles = when (activeFilter) {
-            VaultFilterTab.VAULT -> vaultFiles
-            VaultFilterTab.DOCS -> docFiles
-            VaultFilterTab.SENSITIVE -> sensitiveFiles
         }
 
         if (displayedFiles.isEmpty()) {

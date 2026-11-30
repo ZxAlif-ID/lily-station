@@ -14,6 +14,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -27,20 +29,26 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
 import androidx.compose.material.icons.automirrored.rounded.NavigateNext
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Folder
@@ -49,16 +57,25 @@ import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.InstallMobile
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.ZoomOutMap
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
@@ -66,12 +83,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -89,6 +108,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -108,6 +128,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.media3.common.Player
 import com.lilystation.app.engine.ArchiveEngine
 import com.lilystation.app.engine.ArchiveEntryInfo
 import com.lilystation.app.engine.ChecksumEngine
@@ -144,6 +165,7 @@ private enum class PreviewKind {
 @Composable
 fun FilePreviewDialog(
     file: File,
+    audioQueue: List<File> = emptyList(),
     onDismiss: () -> Unit,
     onOpenExternal: ((File) -> Unit)? = null,
     onShare: ((File) -> Unit)? = null,
@@ -158,7 +180,19 @@ fun FilePreviewDialog(
         if (onShare != null) onShare(target) else AndroidFileIntents.shareFiles(context, listOf(target))
     }
     val kind = remember(file) { classifyPreviewKind(file) }
-    val sizeLabel = remember(file) { previewFormatBytes(file.length()) }
+    val globalAudioState by GlobalAudioPlayer.state.collectAsState()
+    val activeFile = if (kind == PreviewKind.AUDIO) (globalAudioState.file ?: file) else file
+    val sizeLabel = remember(activeFile) { previewFormatBytes(activeFile.length()) }
+    val headerTitle = if (kind == PreviewKind.AUDIO && globalAudioState.title.isNotBlank()) {
+        globalAudioState.title
+    } else {
+        activeFile.name.ifEmpty { activeFile.absolutePath }
+    }
+    val headerSubtitle = if (kind == PreviewKind.AUDIO && globalAudioState.qualitySpec.isNotBlank()) {
+        "$sizeLabel · ${globalAudioState.qualitySpec}"
+    } else {
+        "$sizeLabel · ${kindLabel(kind)}"
+    }
 
     BackHandler(onBack = onDismiss)
 
@@ -180,14 +214,14 @@ fun FilePreviewDialog(
                     title = {
                         Column {
                             Text(
-                                text = file.name.ifEmpty { file.absolutePath },
+                                text = headerTitle,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "$sizeLabel · ${kindLabel(kind)}",
+                                text = headerSubtitle,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelMedium,
@@ -196,13 +230,13 @@ fun FilePreviewDialog(
                         }
                     },
                     actions = {
-                        IconButton(onClick = { onShowDetails(file) }) {
+                        IconButton(onClick = { onShowDetails(activeFile) }) {
                             Icon(Icons.Rounded.Info, contentDescription = "Details")
                         }
-                        IconButton(onClick = { shareHandler(file) }) {
+                        IconButton(onClick = { shareHandler(activeFile) }) {
                             Icon(Icons.Rounded.Share, contentDescription = "Share")
                         }
-                        IconButton(onClick = { openHandler(file) }) {
+                        IconButton(onClick = { openHandler(activeFile) }) {
                             Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open with")
                         }
                     },
@@ -218,6 +252,7 @@ fun FilePreviewDialog(
                     PreviewKind.IMAGE -> ImagePreviewPane(file = file, onOpenExternal = { openHandler(file) })
                     PreviewKind.AUDIO -> AudioPreviewPane(
                         file = file,
+                        queue = audioQueue,
                         onMinimizeToMiniPlayer = onDismiss,
                     )
                     PreviewKind.PDF -> PdfPreviewPane(file = file, onOpenExternal = { openHandler(file) })
@@ -399,99 +434,188 @@ private fun ImagePreviewPane(file: File, onOpenExternal: () -> Unit) {
 
 // ---------------------------------------------------------------- Audio Preview
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AudioPreviewPane(
     file: File,
+    queue: List<File> = emptyList(),
     onMinimizeToMiniPlayer: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val audioState by GlobalAudioPlayer.state.collectAsState()
-    val isSameTrack = audioState.file?.absolutePath == file.absolutePath
+    val effectiveQueue = remember(audioState.queue, file.absolutePath) {
+        audioState.queue.ifEmpty { listOf(file) }
+    }
+    val activeIndex = audioState.currentIndex.coerceIn(0, (effectiveQueue.size - 1).coerceAtLeast(0))
+    val activeFile = audioState.file ?: file
+    val isActiveSession = audioState.file != null
 
-    var isSeeking by remember(file.absolutePath) { mutableStateOf(false) }
-    var seekFractionDraft by remember(file.absolutePath) { mutableFloatStateOf(0f) }
+    var isSeeking by remember(activeFile.absolutePath) { mutableStateOf(false) }
+    var seekFractionDraft by remember(activeFile.absolutePath) { mutableFloatStateOf(0f) }
+    var showQueueSheet by remember { mutableStateOf(false) }
+    var showSleepMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(file.absolutePath) {
-        GlobalAudioPlayer.attachOrPlay(context, file)
+        GlobalAudioPlayer.attachOrPlay(context, file, queue)
     }
 
-    LaunchedEffect(file.absolutePath, audioState.isPlaying, isSameTrack) {
-        while (isActive && isSameTrack) {
+    LaunchedEffect(activeFile.absolutePath, audioState.isPlaying, isActiveSession) {
+        while (isActive && isActiveSession) {
             if (!isSeeking) GlobalAudioPlayer.refreshProgress()
             delay(if (audioState.isPlaying) 200L else 500L)
         }
     }
 
-    val isPlaying = isSameTrack && audioState.isPlaying
-    val isReady = isSameTrack && (audioState.isReady || audioState.durationMs > 0L)
-    val errorMsg = if (isSameTrack) audioState.errorMsg else null
-    val totalMs = if (isSameTrack) audioState.durationMs.coerceAtLeast(0L) else 0L
-    val currentPosMs = if (isSameTrack) audioState.positionMs.coerceAtLeast(0L) else 0L
+    val pagerState = rememberPagerState(initialPage = activeIndex) { effectiveQueue.size }
+
+    LaunchedEffect(activeIndex, effectiveQueue.size) {
+        if (activeIndex in effectiveQueue.indices && pagerState.currentPage != activeIndex && !pagerState.isScrollInProgress) {
+            pagerState.animateScrollToPage(activeIndex)
+        }
+    }
+
+    LaunchedEffect(pagerState.settledPage, effectiveQueue.size) {
+        val settled = pagerState.settledPage
+        if (settled in effectiveQueue.indices && settled != activeIndex && !pagerState.isScrollInProgress) {
+            GlobalAudioPlayer.skipToIndex(settled)
+        }
+    }
+
+    val isPlaying = isActiveSession && audioState.isPlaying
+    val isReady = isActiveSession && (audioState.isReady || audioState.durationMs > 0L)
+    val errorMsg = if (isActiveSession) audioState.errorMsg else null
+    val totalMs = if (isActiveSession) audioState.durationMs.coerceAtLeast(0L) else 0L
+    val currentPosMs = if (isActiveSession) audioState.positionMs.coerceAtLeast(0L) else 0L
+
+    val tintColor = audioState.artworkTintArgb?.let { Color(it) } ?: MaterialTheme.colorScheme.primaryContainer
+    val backdropBrush = Brush.verticalGradient(
+        listOf(
+            tintColor.copy(alpha = 0.28f),
+            MaterialTheme.colorScheme.surface,
+        ),
+    )
 
     val infiniteTransition = rememberInfiniteTransition(label = "audioSpin")
     val spinAngle by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(6000, easing = LinearEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(8000, easing = LinearEasing), RepeatMode.Restart),
         label = "discRotation",
     )
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 0.96f,
-        targetValue = 1.05f,
-        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-        label = "discPulse",
-    )
 
-    Column(
+    val sleepRemainingMin = audioState.sleepTimerEndMs?.let { endMs ->
+        val rem = ((endMs - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0L)
+        "${rem + 1}m"
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+            .background(backdropBrush)
+            .navigationBarsPadding(),
     ) {
-        Surface(
-            shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.fillMaxWidth(),
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
+            // Swipeable Cover Art Pager (Left/Right = Previous/Next track)
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier.weight(1f, fill = false),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                HorizontalPager(
+                    state = pagerState,
                     modifier = Modifier
-                        .size(116.dp)
-                        .graphicsLayer {
-                            if (isPlaying) {
-                                rotationZ = spinAngle
-                                scaleX = pulseScale
-                                scaleY = pulseScale
+                        .fillMaxWidth()
+                        .height(232.dp),
+                    contentPadding = PaddingValues(horizontal = 36.dp),
+                    pageSpacing = 16.dp,
+                ) { page ->
+                    val pageFile = effectiveQueue[page]
+                    val isCurrentPage = page == activeIndex
+                    val art = if (isCurrentPage) audioState.artworkBitmap else null
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(28.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            tonalElevation = 6.dp,
+                            shadowElevation = 10.dp,
+                            modifier = Modifier
+                                .size(220.dp)
+                                .border(
+                                    width = 1.dp,
+                                    color = Color.White.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(28.dp),
+                                ),
+                        ) {
+                            if (art != null) {
+                                Image(
+                                    bitmap = art,
+                                    contentDescription = pageFile.nameWithoutExtension,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.radialGradient(
+                                                listOf(
+                                                    MaterialTheme.colorScheme.primaryContainer,
+                                                    MaterialTheme.colorScheme.surfaceContainerHighest,
+                                                ),
+                                            ),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(112.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.4f))
+                                            .graphicsLayer {
+                                                if (isCurrentPage && isPlaying) {
+                                                    rotationZ = spinAngle
+                                                }
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MusicNote,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(54.dp),
+                                        )
+                                    }
+                                }
                             }
-                        },
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = null,
-                            modifier = Modifier.size(54.dp),
-                        )
+                        }
                     }
                 }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                // Track title, artist, and audio quality badge
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Text(
-                        text = if (isSameTrack && audioState.title.isNotBlank()) audioState.title else file.name,
+                        text = if (isActiveSession && audioState.title.isNotBlank()) audioState.title else activeFile.nameWithoutExtension,
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val sub = if (isSameTrack) {
+                    val sub = if (isActiveSession) {
                         listOfNotNull(
                             audioState.artist.takeIf { it.isNotBlank() },
                             audioState.album.takeIf { it.isNotBlank() },
@@ -500,23 +624,63 @@ private fun AudioPreviewPane(
                         ""
                     }
                     if (sub.isNotBlank()) {
-                        Spacer(Modifier.height(4.dp))
                         Text(
                             text = sub,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    val specText = audioState.qualitySpec.ifBlank {
+                        activeFile.extension.uppercase(Locale.ROOT).ifBlank { "AUDIO" }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            shape = CircleShape,
+                        ) {
+                            Text(
+                                text = specText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                            )
+                        }
+                        if (effectiveQueue.size > 1) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                shape = CircleShape,
+                            ) {
+                                Text(
+                                    text = "${activeIndex + 1} / ${effectiveQueue.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                    }
                 }
+            }
 
-                if (errorMsg != null) {
-                    Text(
-                        text = errorMsg,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                } else {
+            if (errorMsg != null) {
+                Text(
+                    text = errorMsg,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
+                )
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     val safeTotal = totalMs.coerceAtLeast(1L)
                     val liveFraction = if (totalMs > 0L) {
                         (currentPosMs.toFloat() / safeTotal.toFloat()).coerceIn(0f, 1f)
@@ -564,44 +728,278 @@ private fun AudioPreviewPane(
                         }
                     }
 
+                    // Main Transport Row
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(
-                            enabled = isReady,
-                            onClick = { GlobalAudioPlayer.seekDelta(-10_000L) },
-                        ) {
-                            Icon(Icons.Rounded.Replay10, contentDescription = "Rewind 10s")
+                        IconButton(onClick = { GlobalAudioPlayer.toggleShuffle() }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Shuffle,
+                                contentDescription = "Toggle shuffle",
+                                tint = if (audioState.shuffleEnabled) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
                         }
-
+                        IconButton(
+                            onClick = { GlobalAudioPlayer.skipToPrevious() },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipPrevious,
+                                contentDescription = "Previous track",
+                                modifier = Modifier.size(30.dp),
+                            )
+                        }
                         FilledIconButton(
-                            enabled = isSameTrack,
+                            enabled = isActiveSession,
                             onClick = { GlobalAudioPlayer.togglePlayPause() },
-                            modifier = Modifier.size(60.dp),
+                            modifier = Modifier.size(66.dp),
                         ) {
                             Icon(
                                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = if (isPlaying) "Pause" else "Play",
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier.size(34.dp),
                             )
                         }
-
                         IconButton(
-                            enabled = isReady,
-                            onClick = { GlobalAudioPlayer.seekDelta(10_000L) },
+                            onClick = { GlobalAudioPlayer.skipToNext() },
                         ) {
-                            Icon(Icons.Rounded.Forward10, contentDescription = "Forward 10s")
+                            Icon(
+                                imageVector = Icons.Rounded.SkipNext,
+                                contentDescription = "Next track",
+                                modifier = Modifier.size(30.dp),
+                            )
+                        }
+                        IconButton(onClick = { GlobalAudioPlayer.cycleRepeatMode() }) {
+                            val repeatActive = audioState.repeatMode != Player.REPEAT_MODE_OFF
+                            Icon(
+                                imageVector = if (audioState.repeatMode == Player.REPEAT_MODE_ONE) {
+                                    Icons.Rounded.RepeatOne
+                                } else {
+                                    Icons.Rounded.Repeat
+                                },
+                                contentDescription = "Repeat mode",
+                                tint = if (repeatActive) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
                         }
                     }
 
-                    FilledTonalButton(
-                        onClick = onMinimizeToMiniPlayer,
+                    // Bottom Utility Row: Queue, Sleep Timer, Minimize
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Rounded.MusicNote, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Minimize to Mini Player")
+                        Surface(
+                            onClick = { showQueueSheet = true },
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Queue (${effectiveQueue.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+
+                        Box(modifier = Modifier.weight(1f)) {
+                            val timerActive = audioState.sleepTimerEndMs != null || audioState.sleepAfterCurrentTrack
+                            Surface(
+                                onClick = { showSleepMenu = true },
+                                color = if (timerActive) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                contentColor = if (timerActive) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Timer,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = when {
+                                            audioState.sleepAfterCurrentTrack -> "Track end"
+                                            sleepRemainingMin != null -> sleepRemainingMin
+                                            else -> "Sleep"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = showSleepMenu,
+                                onDismissRequest = { showSleepMenu = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Off") },
+                                    onClick = {
+                                        GlobalAudioPlayer.setSleepTimerMinutes(null)
+                                        showSleepMenu = false
+                                    },
+                                )
+                                listOf(15, 30, 60).forEach { mins ->
+                                    DropdownMenuItem(
+                                        text = { Text("$mins minutes") },
+                                        onClick = {
+                                            GlobalAudioPlayer.setSleepTimerMinutes(mins)
+                                            showSleepMenu = false
+                                        },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Stop after current track") },
+                                    trailingIcon = if (audioState.sleepAfterCurrentTrack) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null) }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        GlobalAudioPlayer.setSleepAfterCurrentTrack(!audioState.sleepAfterCurrentTrack)
+                                        showSleepMenu = false
+                                    },
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = onMinimizeToMiniPlayer,
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            shape = CircleShape,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "Minimize to mini player",
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showQueueSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showQueueSheet = false },
+            sheetState = sheetState,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Up Next (${effectiveQueue.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(340.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    itemsIndexed(effectiveQueue, key = { idx, f -> "${idx}_${f.absolutePath}" }) { idx, track ->
+                        val isCurrent = idx == activeIndex
+                        Surface(
+                            onClick = {
+                                GlobalAudioPlayer.skipToIndex(idx)
+                                showQueueSheet = false
+                            },
+                            color = if (isCurrent) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MusicNote,
+                                    contentDescription = null,
+                                    tint = if (isCurrent) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = track.nameWithoutExtension,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = track.parentFile?.name.orEmpty(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (isCurrent) {
+                                    Text(
+                                        text = "Playing",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

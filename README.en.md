@@ -46,17 +46,17 @@ Android storage quickly fragments across social downloads, camera rolls, documen
 
 | Tab | Focus | Capabilities |
 |---|---|---|
-| **Home** | Overview & Quick Tools | • Custom **Lily Station** hero banner<br>• Live `StorageOverviewCard` (`StatFs`), **Interactive Storage Treemap**, **Pinned Folders**, and quick cards for **Recycle Bin** & **APK Extractor** |
-| **Files** | Full File Manager | • Full internal browser with quick-jumps, breadcrumbs, pin-to-Home, sorting (`Name`, `Size`, `Newest`/`Oldest`, `Type`), Grid/List toggle, Show Hidden<br>• Multi-select (`SelectionActionBar`) for Copy/Move (*sticky Paste Here*), Rename & **Batch Rename**, Compress, Share, Move to Trash (30d) |
-| **Media** | Unified Media Hub | • Unified cross-folder photos, videos & audio; 2-bar header + **Filter & Sort Sheet** + `2x`/`3x`/`4x`/`List` density cycler + *Fast-Scroll Rail* (`MMM yyyy`)<br>• Long-press multi-select to **Copy / Move to `Files`**, **Batch Rename**, **Compress**, **Share**, or **Trash** |
-| **Backup** | Archives & Storage Intel | • **Real Archive Engine:** Zip-Slip-safe **TAR.ZST** (`zstd-jni`), **7Z LZMA2**, **ZIP AES-256**, **TAR.XZ**, **TAR.GZ/BZ2**<br>• **Recycle Bin (30d)**, **Similar Photo Finder (`dHash` 64-bit)**, **Duplicate Finder (SHA-256)**, **App Media & Empty Folder Cleaner**, & scan rules |
-| **Vault** | Docs & Security | • Auto-indexed vault items, docs, & sensitive files (`INSTANT_VAULT`)<br>• **Biometric Vault Lock** (`BiometricPrompt`) + **Credentials Guard** with MD5/SHA-256 verification |
+| **Home** | Overview & Quick Tools | • Custom **Lily Station** hero banner + **AMOLED Pure Black** dark surface option<br>• Live `StorageOverviewCard` (`StatFs`), compact 2x2 pillars, **5 Icon-First Quick Tools** (`Large`, `Dupes`, `Junk`, `Trash`, `APKs`), **Pinned Folders**, & **`Top Folders`** with proportional bars |
+| **Files** | Full File Manager | • **Unified Path & Places Switcher** (single-row `Internal / SD / USB / Quick Places / Pinned Folders` menu + flowing breadcrumbs), sorting (`Name`, `Size`, `Newest`/`Oldest`, `Type`), Grid/List, Show Hidden<br>• Multi-select (`SelectionActionBar`) for Copy/Move (*sticky Paste Here*), Rename & **Batch Rename**, Compress, Share, Move to Trash (30d) |
+| **Media** | Unified Media Hub | • Unified cross-folder photos, videos & audio; **Albums** folder view, 2-bar header + **Filter & Sort Sheet** + `2x`/`3x`/`4x`/`List` + *Fast-Scroll Rail* (`MMM yyyy`)<br>• Long-press multi-select to **Copy / Move to `Files`**, **Batch Rename**, **Compress**, **Share**, or **Trash** |
+| **Backup** | Clean Intel & Archives | • Organized cleanly into **2 Sub-Tabs** (**`Clean & Intel`** & **`Archive & Rules`**)<br>• **Real Archive Engine:** Zip-Slip-safe **TAR.ZST** (`zstd-jni`), **7Z LZMA2**, **ZIP AES-256**, **TAR.XZ**, **TAR.GZ/BZ2**; **Recycle Bin (30d)**, **Similar Photo Finder (`dHash`)**, **Duplicate Finder (SHA-256)**, & **App Media Cleaner** |
+| **Vault** | Docs & Security | • Auto-indexed vault items, docs, & sensitive files (`INSTANT_VAULT`) with inline search bar<br>• **Biometric Vault Lock** (`BiometricPrompt`) + **Credentials Guard** (1-tap Move to Trash) & MD5/SHA-256 verification |
 
 ### Built-in Previews, Diagnostics & Liquid Glass UI
 - **Gallery Pro Viewer (`MediaGalleryViewer`):** `ImageDecoder` (Display P3, EXIF, animated GIF/WebP, Ultra HDR Gainmap Android 14+), 1:1 `BitmapRegionDecoder` tile zoom (`1x`–`8x`), 1-tap EXIF/GPS Clean Share, and Recent-Apps style 2D velocity flick dismiss.
 - **Media3 Video Player & Editor:** Portrait <-> Landscape fullscreen (`Auto-Fit`), Hold-to-2x speed, *Lock Screen*, auto-resume (`>= 2m` clips), silent 4-corner glass screenshot shutter + *Frame Capture PNG*, and **Lossless Quick Trim / Mute** (`MediaMuxer`).
-- **Unified Audio, PDF, Code, APK & Diagnostics:** Shared Media3 **`ExoPlayer`** audio engine synced with **Persistent Mini Audio Bar**, `PdfRenderer`, APK inspector + **Dump Diagnostic Log** (`/sdcard/Lily/`).
-- **Liquid Glass Dock:** ColorOS 17 / iOS translucent sliding glass pill navigation with elastic spring physics and thumb-drag switching.
+- **Media3 Audio Pro (`MediaSessionService`):** System media & lockscreen notification controls, auto folder/list queues, horizontal swipe track switching on cover art (`HorizontalPager`) & **Persistent Mini Audio Bar**, embedded cover artwork, audio spec badge (`kbps`/`kHz`), queue sheet & *Sleep Timer* — alongside `PdfRenderer`, code preview, APK inspector & **Dump Diagnostic Log** (`/sdcard/Lily/`).
+- **Liquid Glass Dock:** ColorOS 17 / iOS translucent sliding glass pill navigation with bottom edge gradient scrim, elastic spring physics, and thumb-drag switching.
 
 ---
 

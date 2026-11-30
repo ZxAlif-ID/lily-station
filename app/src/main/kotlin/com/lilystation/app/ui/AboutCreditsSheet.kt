@@ -57,7 +57,7 @@ fun AboutCreditsSheet(
         runCatching {
             @Suppress("DEPRECATION")
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: "0.4.0-alpha.4"
+        }.getOrNull() ?: "0.4.0-alpha.5"
     }
 
     ModalBottomSheet(
@@ -127,6 +127,12 @@ fun AboutCreditsSheet(
                         CreditLine(
                             title = "Liliya2727/AZenith (Apache-2.0)",
                             subtitle = "UI personalization workflow: accent intensity, corner presets, staged Save/Discard confirmation bar, floating nav dock & custom banner concepts.",
+                        )
+                    },
+                    {
+                        CreditLine(
+                            title = "mornyeapp/Mornye (Conceptual UX Inspiration)",
+                            subtitle = "Clean-room Kotlin/Compose audio player UX inspiration: AMOLED pure black mode, swipeable album art & mini bar, audio spec badge, queue sheet & sleep timer.",
                         )
                     },
                     {

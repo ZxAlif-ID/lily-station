@@ -222,7 +222,20 @@ fun LilyStationTheme(
         ColorPreset.OCEAN_SLATE -> if (darkTheme) OceanSlateDarkScheme else OceanSlateLightScheme
         ColorPreset.AMBER_DUSK -> if (darkTheme) AmberDuskDarkScheme else AmberDuskLightScheme
     }
-    val adjustedScheme = baseScheme.withAccentIntensity(personalization.accentIntensity)
+    val accentAdjusted = baseScheme.withAccentIntensity(personalization.accentIntensity)
+    val adjustedScheme = if (darkTheme && personalization.amoledBlack) {
+        accentAdjusted.copy(
+            background = Color.Black,
+            surface = Color.Black,
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xFF09090C),
+            surfaceContainer = Color(0xFF101015),
+            surfaceContainerHigh = Color(0xFF181820),
+            surfaceContainerHighest = Color(0xFF22222C),
+        )
+    } else {
+        accentAdjusted
+    }
 
     CompositionLocalProvider(LocalLilyPersonalization provides personalization) {
         MaterialTheme(

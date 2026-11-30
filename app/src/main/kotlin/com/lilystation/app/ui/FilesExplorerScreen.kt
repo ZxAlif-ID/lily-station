@@ -7,6 +7,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,17 +20,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
@@ -45,6 +51,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
@@ -83,11 +90,9 @@ import com.lilystation.app.engine.FileOpsEngine
 import com.lilystation.app.engine.FileSortOrder
 import com.lilystation.app.preview.GalleryMediaItem
 import com.lilystation.app.util.AndroidFileIntents
-import com.lilystation.core.designsystem.component.BreadcrumbPathBar
 import com.lilystation.core.designsystem.component.EmptyStateCard
 import com.lilystation.core.designsystem.component.FileGridTile
 import com.lilystation.core.designsystem.component.FileListRow
-import com.lilystation.core.designsystem.component.QuickJumpChipRow
 import com.lilystation.core.designsystem.component.SelectionActionBar
 import com.lilystation.core.model.FileCategory
 import kotlinx.coroutines.Dispatchers
@@ -123,12 +128,15 @@ fun FilesExplorerScreen(
     onShowMessage: (String) -> Unit,
     isPinned: Boolean = false,
     onTogglePinDir: (File) -> Unit = {},
+    pinnedFolders: List<String> = emptyList(),
     onRequestBatchRename: (List<File>) -> Unit = {},
+    onPlayAudioQueue: (File, List<File>) -> Unit = { _, _ -> },
     bottomBarPadding: Dp = 0.dp,
 ) {
     val context = LocalContext.current
     var sortOrder by remember { mutableStateOf(FileSortOrder.NAME_ASC) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    var placesMenuExpanded by remember { mutableStateOf(false) }
     var isGridView by remember { mutableStateOf(false) }
     var showHidden by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -230,6 +238,23 @@ fun FilesExplorerScreen(
         }
     }
 
+    val externalVolumes = remember(context, rootDir.absolutePath) {
+        val internalPrefix = rootDir.absolutePath.trimEnd(File.separatorChar)
+        context.getExternalFilesDirs(null)
+            .filterNotNull()
+            .mapNotNull { appDir ->
+                val raw = appDir.absolutePath
+                val rootPath = if ("/Android/" in raw) raw.substringBefore("/Android/") else null
+                rootPath?.let { File(it) }
+            }
+            .filter { it.exists() && it.isDirectory && it.absolutePath.trimEnd(File.separatorChar) != internalPrefix }
+            .distinctBy { it.absolutePath }
+    }
+
+    val audioSiblings = remember(entries) {
+        entries.filter { !it.isDirectory && it.category == FileCategory.AUDIO }.map { it.file }
+    }
+
     val openEntryPreview: (BrowserEntry) -> Unit = { targetEntry ->
         val galleryIdx = if (targetEntry.category == FileCategory.IMAGES || targetEntry.category == FileCategory.VIDEOS) {
             visualGalleryItems.indexOfFirst { it.file.absolutePath == targetEntry.file.absolutePath }
@@ -238,6 +263,8 @@ fun FilesExplorerScreen(
         }
         if (galleryIdx >= 0) {
             onOpenGallery(visualGalleryItems, galleryIdx)
+        } else if (targetEntry.category == FileCategory.AUDIO) {
+            onPlayAudioQueue(targetEntry.file, audioSiblings)
         } else {
             onPreviewFile(targetEntry.file)
         }
@@ -263,27 +290,183 @@ fun FilesExplorerScreen(
             return@Column
         }
 
-        QuickJumpChipRow(
-            roots = quickRoots,
-            currentPath = currentDir.absolutePath,
-            onRootClick = { path ->
-                val target = File(path)
-                if (target.exists() && target.isDirectory) {
-                    onSelectedPathsChange(emptySet())
-                    onNavigateDir(target)
-                } else {
-                    onShowMessage("Folder does not exist yet: ${target.name}")
+        // Unified Row 1: Storage/Places Switcher Dropdown + Flow Breadcrumbs + Pin
+        val pathScrollState = rememberScrollState()
+        LaunchedEffect(currentDir.absolutePath) {
+            pathScrollState.scrollTo(pathScrollState.maxValue)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box {
+                val matchedQuick = quickRoots.firstOrNull {
+                    currentDir.absolutePath.trimEnd(File.separatorChar) == it.second.trimEnd(File.separatorChar)
                 }
-            },
-        )
+                val rootLabel = matchedQuick?.first ?: run {
+                    val ext = externalVolumes.firstOrNull {
+                        currentDir.absolutePath.startsWith(it.absolutePath)
+                    }
+                    ext?.name ?: "Internal"
+                }
+                Surface(
+                    onClick = { placesMenuExpanded = true },
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    shape = CircleShape,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 11.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = matchedQuick?.third ?: Icons.Rounded.Smartphone,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = rootLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowDropDown,
+                            contentDescription = "Switch folder or storage",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
 
-        BreadcrumbPathBar(
-            segments = breadcrumbs,
-            onSegmentClick = { path ->
-                onSelectedPathsChange(emptySet())
-                onNavigateDir(File(path))
-            },
-        )
+                DropdownMenu(
+                    expanded = placesMenuExpanded,
+                    onDismissRequest = { placesMenuExpanded = false },
+                ) {
+                    quickRoots.forEach { (label, path, icon) ->
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                placesMenuExpanded = false
+                                val target = File(path)
+                                if (target.exists() && target.isDirectory) {
+                                    onSelectedPathsChange(emptySet())
+                                    onNavigateDir(target)
+                                } else {
+                                    onShowMessage("Folder does not exist yet: ${target.name}")
+                                }
+                            },
+                        )
+                    }
+                    if (externalVolumes.isNotEmpty()) {
+                        HorizontalDivider()
+                        externalVolumes.forEach { vol ->
+                            DropdownMenuItem(
+                                text = { Text("External (${vol.name})") },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.SdStorage, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    placesMenuExpanded = false
+                                    onSelectedPathsChange(emptySet())
+                                    onNavigateDir(vol)
+                                },
+                            )
+                        }
+                    }
+                    if (pinnedFolders.isNotEmpty()) {
+                        HorizontalDivider()
+                        pinnedFolders.forEach { pinPath ->
+                            val pinFile = File(pinPath)
+                            DropdownMenuItem(
+                                text = { Text("Pinned: ${pinFile.name.ifEmpty { pinPath }}") },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.PushPin, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    placesMenuExpanded = false
+                                    if (pinFile.exists() && pinFile.isDirectory) {
+                                        onSelectedPathsChange(emptySet())
+                                        onNavigateDir(pinFile)
+                                    } else {
+                                        onShowMessage("Pinned folder no longer exists")
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Subfolder segments flowing horizontally beside the root switcher
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(pathScrollState),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val subSegments = breadcrumbs.drop(1)
+                if (subSegments.isEmpty()) {
+                    val itemCountText = if (isLoading) "Loading..." else "${entries.size} items"
+                    Text(
+                        text = itemCountText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                        maxLines = 1,
+                    )
+                } else {
+                    subSegments.forEachIndexed { idx, (label, path) ->
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        val isLast = idx == subSegments.lastIndex
+                        Surface(
+                            onClick = {
+                                onSelectedPathsChange(emptySet())
+                                onNavigateDir(File(path))
+                            },
+                            color = if (isLast) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                            contentColor = if (isLast) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            shape = CircleShape,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            IconButton(
+                onClick = { onTogglePinDir(currentDir) },
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PushPin,
+                    contentDescription = if (isPinned) "Unpin folder" else "Pin folder to Home",
+                    tint = if (isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
 
         AnimatedVisibility(
             visible = searchVisible || searchQuery.isNotEmpty(),
@@ -415,18 +598,6 @@ fun FilesExplorerScreen(
             )
 
             Spacer(Modifier.weight(1f))
-
-            IconButton(
-                onClick = { onTogglePinDir(currentDir) },
-                modifier = Modifier.size(36.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PushPin,
-                    contentDescription = if (isPinned) "Unpin folder" else "Pin folder to Home",
-                    tint = if (isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(19.dp),
-                )
-            }
 
             if (entries.isNotEmpty()) {
                 IconButton(

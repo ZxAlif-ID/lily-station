@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -58,6 +59,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -89,6 +91,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -198,6 +202,7 @@ fun LilyStationApp(
     // Cross-tab navigation & explorer state
     var explorerDir by remember { mutableStateOf(storageRoot) }
     var explorerSearchVisible by remember { mutableStateOf(false) }
+    var vaultSearchVisible by remember { mutableStateOf(false) }
     var explorerSelectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var explorerClipboard by remember { mutableStateOf<FileClipboardState?>(null) }
     var mediaSelectedCategory by remember { mutableStateOf<FileCategory?>(null) }
@@ -213,6 +218,7 @@ fun LilyStationApp(
     // Shared dialogs & sheets
     var galleryState by remember { mutableStateOf<Pair<List<GalleryMediaItem>, Int>?>(null) }
     var previewFile by remember { mutableStateOf<File?>(null) }
+    var previewAudioQueue by remember { mutableStateOf<List<File>>(emptyList()) }
     var detailsFile by remember { mutableStateOf<File?>(null) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var renameTargetFile by remember { mutableStateOf<File?>(null) }
@@ -243,6 +249,37 @@ fun LilyStationApp(
             GlobalAudioPlayer.refreshProgress()
             delay(300L)
         }
+    }
+
+    var askedAudioNotificationPermission by remember { mutableStateOf(false) }
+    val audioNotificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { _ -> }
+
+    val ensureNotificationPermissionForAudio: () -> Unit = {
+        if (!askedAudioNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            askedAudioNotificationPermission = true
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                audioNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    val audioExtensions = remember {
+        setOf("mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "wma", "amr", "mid")
+    }
+
+    val openAudioWithQueue: (File, List<File>) -> Unit = { target, queue ->
+        ensureNotificationPermissionForAudio()
+        val normalized = queue.ifEmpty { listOf(target) }
+        val startIdx = normalized.indexOfFirst { it.absolutePath == target.absolutePath }.coerceAtLeast(0)
+        GlobalAudioPlayer.playQueue(context, normalized, startIdx)
+        previewAudioQueue = normalized
+        previewFile = target
     }
 
     val openSinglePreview: (File) -> Unit = { target ->
@@ -279,7 +316,15 @@ fun LilyStationApp(
                     ),
                 ) to 0
             }
+        } else if (ext in audioExtensions) {
+            val siblings = target.parentFile
+                ?.listFiles()
+                ?.filter { it.isFile && it.extension.lowercase(Locale.ROOT) in audioExtensions }
+                ?.sortedBy { it.name.lowercase(Locale.ROOT) }
+                ?: listOf(target)
+            openAudioWithQueue(target, siblings)
         } else {
+            previewAudioQueue = emptyList()
             previewFile = target
         }
     }
@@ -414,94 +459,104 @@ fun LilyStationApp(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        text = when (activeTab) {
-                            LilyTab.HOME -> "Lily Station"
-                            LilyTab.FILES -> "Files"
-                            LilyTab.MEDIA -> "Media Hub"
-                            LilyTab.BACKUP -> "Backup & Clean"
-                            LilyTab.VAULT -> "Vault"
-                        },
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                actions = {
-                    Surface(
-                        onClick = {
-                            if (!hasStorageAccess) {
-                                requestStoragePermission()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = when (activeTab) {
+                                LilyTab.HOME -> "Lily Station"
+                                LilyTab.FILES -> "Files"
+                                LilyTab.MEDIA -> "Media Hub"
+                                LilyTab.BACKUP -> "Backup & Clean"
+                                LilyTab.VAULT -> "Vault"
+                            },
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Surface(
+                            onClick = {
+                                if (!hasStorageAccess) {
+                                    requestStoragePermission()
+                                } else {
+                                    val count = scanResult?.totalScannedFiles ?: 0
+                                    showMessage(
+                                        if (isScanning) {
+                                            "Scanning storage (${scanProgress.count} files)..."
+                                        } else {
+                                            "Storage ready • $count files indexed"
+                                        },
+                                    )
+                                }
+                            },
+                            color = if (hasStorageAccess) {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
                             } else {
-                                val count = scanResult?.totalScannedFiles ?: 0
-                                showMessage(
-                                    if (isScanning) {
-                                        "Scanning storage (${scanProgress.count} files)..."
-                                    } else {
-                                        "Storage ready • $count files indexed"
+                                MaterialTheme.colorScheme.errorContainer
+                            },
+                            shape = CircleShape,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                if (isScanning) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(11.dp),
+                                        strokeWidth = 1.8.dp,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .background(
+                                                color = if (hasStorageAccess) {
+                                                    MaterialTheme.colorScheme.secondary
+                                                } else {
+                                                    MaterialTheme.colorScheme.error
+                                                },
+                                                shape = CircleShape,
+                                            ),
+                                    )
+                                }
+                                Text(
+                                    text = when {
+                                        !hasStorageAccess -> "Grant"
+                                        isScanning -> "Scan"
+                                        else -> "Ready"
                                     },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (hasStorageAccess) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    },
+                                    fontWeight = FontWeight.Medium,
                                 )
                             }
-                        },
-                        color = if (hasStorageAccess) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.errorContainer
-                        },
-                        shape = CircleShape,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Shield,
-                                contentDescription = "Storage Access",
-                                tint = if (hasStorageAccess) {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onErrorContainer
-                                },
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = if (hasStorageAccess) "Ready" else "Grant",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (hasStorageAccess) {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onErrorContainer
-                                },
-                                fontWeight = FontWeight.Medium,
-                            )
                         }
                     }
-
-                    IconButton(
-                        onClick = {
-                            if (activeTab == LilyTab.FILES) {
-                                explorerSearchVisible = !explorerSearchVisible
-                            } else {
-                                explorerSearchVisible = true
-                                activeTab = LilyTab.FILES
-                            }
-                        },
-                    ) {
-                        Icon(Icons.Rounded.Search, contentDescription = "Search files")
+                },
+                actions = {
+                    if (activeTab != LilyTab.MEDIA) {
+                        IconButton(
+                            onClick = {
+                                when (activeTab) {
+                                    LilyTab.FILES -> explorerSearchVisible = !explorerSearchVisible
+                                    LilyTab.VAULT -> vaultSearchVisible = !vaultSearchVisible
+                                    else -> {
+                                        explorerSearchVisible = true
+                                        activeTab = LilyTab.FILES
+                                    }
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Rounded.Search, contentDescription = "Search files")
+                        }
                     }
-
-                    RescanIconButton(
-                        isScanning = isScanning,
-                        onClick = {
-                            if (hasStorageAccess) {
-                                scanTrigger++
-                                fsRevision++
-                            } else {
-                                requestStoragePermission()
-                            }
-                        },
-                    )
 
                     Box {
                         IconButton(onClick = { overflowMenuExpanded = true }) {
@@ -636,27 +691,46 @@ fun LilyStationApp(
             }
         },
         bottomBar = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                androidx.compose.animation.AnimatedVisibility(visible = globalAudioState.file != null) {
-                    PersistentMiniAudioBar(
-                        state = globalAudioState,
-                        onTogglePlayPause = { GlobalAudioPlayer.togglePlayPause() },
-                        onOpenFull = {
-                            globalAudioState.file?.let { previewFile = it }
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                ),
+                            ),
+                        ),
+                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    androidx.compose.animation.AnimatedVisibility(visible = globalAudioState.file != null) {
+                        PersistentMiniAudioBar(
+                            state = globalAudioState,
+                            onTogglePlayPause = { GlobalAudioPlayer.togglePlayPause() },
+                            onSkipNext = { GlobalAudioPlayer.skipToNext() },
+                            onSkipPrevious = { GlobalAudioPlayer.skipToPrevious() },
+                            onOpenFull = {
+                                globalAudioState.file?.let { currentTrack ->
+                                    previewAudioQueue = globalAudioState.queue
+                                    previewFile = currentTrack
+                                }
+                            },
+                            onClose = { GlobalAudioPlayer.stopAndClear() },
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                    }
+                    FloatingPillNavBar(
+                        items = remember {
+                            LilyTab.entries.map { FloatingNavItem(label = it.label, icon = it.icon) }
                         },
-                        onClose = { GlobalAudioPlayer.stopAndClear() },
-                        modifier = Modifier.padding(bottom = 4.dp),
+                        selectedIndex = activeTab.ordinal,
+                        onSelect = { idx -> activeTab = LilyTab.entries[idx] },
+                        navScale = personalization.navScale,
+                        navLabelMode = personalization.navLabelMode,
                     )
                 }
-                FloatingPillNavBar(
-                    items = remember {
-                        LilyTab.entries.map { FloatingNavItem(label = it.label, icon = it.icon) }
-                    },
-                    selectedIndex = activeTab.ordinal,
-                    onSelect = { idx -> activeTab = LilyTab.entries[idx] },
-                    navScale = personalization.navScale,
-                    navLabelMode = personalization.navLabelMode,
-                )
             }
         },
     ) { innerPadding ->
@@ -769,6 +843,7 @@ fun LilyStationApp(
                         },
                         onShowMessage = showMessage,
                         isPinned = explorerDir.absolutePath in pinnedFolders,
+                        pinnedFolders = pinnedFolders,
                         onTogglePinDir = { dir ->
                             val wasPinned = dir.absolutePath in pinnedFolders
                             pinnedFolders = PinnedFoldersStore.togglePin(context, dir.absolutePath)
@@ -777,6 +852,7 @@ fun LilyStationApp(
                         onRequestBatchRename = { targets ->
                             batchRenameTargets = targets
                         },
+                        onPlayAudioQueue = openAudioWithQueue,
                         bottomBarPadding = bottomDockPadding,
                     )
 
@@ -790,6 +866,7 @@ fun LilyStationApp(
                         onPreviewFile = openSinglePreview,
                         onOpenGallery = { items, index -> galleryState = items to index },
                         onShowDetails = { detailsFile = it },
+                        onPlayAudioQueue = openAudioWithQueue,
                         onCopyFiles = { files ->
                             explorerClipboard = FileClipboardState(files, isMove = false)
                             activeTab = LilyTab.FILES
@@ -840,6 +917,7 @@ fun LilyStationApp(
                         trashCount = trashEntries.size,
                         trashBytes = trashTotalBytes,
                         onOpenTrash = { showTrashSheet = true },
+                        onOpenApkExtractor = { showApkExtractorSheet = true },
                         onMoveToTrash = { files ->
                             scope.launch {
                                 val res = withContext(Dispatchers.IO) { TrashEngine.moveToTrash(files) }
@@ -858,10 +936,22 @@ fun LilyStationApp(
                         hasStorageAccess = hasStorageAccess,
                         scanResult = scanResult,
                         isVaultUnlocked = isVaultUnlocked,
+                        searchVisible = vaultSearchVisible,
                         onSetVaultUnlocked = { isVaultUnlocked = it },
                         onRequestPermission = requestStoragePermission,
                         onPreviewFile = openSinglePreview,
                         onShowDetails = { detailsFile = it },
+                        onMoveToTrash = { files ->
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) { TrashEngine.moveToTrash(files) }
+                                res.onSuccess { count ->
+                                    refreshAfterFsMutation()
+                                    showMessage("Moved $count item(s) to Recycle Bin")
+                                }.onFailure { err ->
+                                    showMessage("Move to Trash failed: ${err.message}")
+                                }
+                            }
+                        },
                         onShowMessage = showMessage,
                         bottomBarPadding = bottomDockPadding,
                     )
@@ -921,6 +1011,7 @@ fun LilyStationApp(
         previewFile?.let { file ->
             FilePreviewDialog(
                 file = file,
+                audioQueue = previewAudioQueue,
                 onDismiss = { previewFile = null },
                 onOpenExternal = { AndroidFileIntents.openFile(context, it) },
                 onShare = { AndroidFileIntents.shareFiles(context, listOf(it)) },
@@ -1573,36 +1664,6 @@ private fun ExtractActionDialog(
             }
         },
     )
-}
-
-@Composable
-private fun RescanIconButton(
-    isScanning: Boolean,
-    onClick: () -> Unit,
-) {
-    val rotation = if (isScanning) {
-        val spinTransition = rememberInfiniteTransition(label = "rescanSpin")
-        val angle by spinTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 900, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "rescanAngle",
-        )
-        angle
-    } else {
-        0f
-    }
-
-    IconButton(onClick = onClick) {
-        Icon(
-            imageVector = Icons.Rounded.Refresh,
-            contentDescription = "Rescan",
-            modifier = Modifier.graphicsLayer { rotationZ = rotation },
-        )
-    }
 }
 
 @Composable

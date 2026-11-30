@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,13 +42,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PermMedia
@@ -82,10 +86,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -137,6 +143,14 @@ private enum class MediaLayoutMode(val columns: Int, val shortLabel: String) {
     LIST(0, "List"),
 }
 
+@Immutable
+private data class MediaAlbumBucket(
+    val folderPath: String,
+    val folderName: String,
+    val coverItem: MediaDisplayItem,
+    val count: Int,
+)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun MediaScreen(
@@ -149,6 +163,7 @@ fun MediaScreen(
     onPreviewFile: (File) -> Unit,
     onOpenGallery: (List<GalleryMediaItem>, Int) -> Unit,
     onShowDetails: (File) -> Unit,
+    onPlayAudioQueue: (File, List<File>) -> Unit = { _, _ -> },
     onCopyFiles: (List<File>) -> Unit = {},
     onMoveFiles: (List<File>) -> Unit = {},
     onCompressFiles: (List<File>) -> Unit = {},
@@ -165,11 +180,17 @@ fun MediaScreen(
     var sortOrder by remember { mutableStateOf(MediaSortOrder.NEWEST) }
     var layoutMode by remember { mutableStateOf(MediaLayoutMode.GRID_3) }
     var filterSheetOpen by remember { mutableStateOf(false) }
+    var albumsMode by remember { mutableStateOf(false) }
+    var selectedAlbumPath by remember { mutableStateOf<String?>(null) }
     var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val selectionMode = selectedPaths.isNotEmpty()
-    BackHandler(enabled = selectionMode) {
-        selectedPaths = emptySet()
+    BackHandler(enabled = selectionMode || selectedAlbumPath != null || albumsMode) {
+        when {
+            selectionMode -> selectedPaths = emptySet()
+            selectedAlbumPath != null -> selectedAlbumPath = null
+            albumsMode -> albumsMode = false
+        }
     }
 
     val toggleSelection: (String) -> Unit = { path ->
@@ -258,9 +279,12 @@ fun MediaScreen(
         selectedPlatform,
         selectedTag,
         sortOrder,
+        selectedAlbumPath,
     ) {
         value = withContext(Dispatchers.Default) {
             val base = categoryFiltered.filter { item ->
+                val matchesAlbum = selectedAlbumPath == null ||
+                    File(item.path).parentFile?.absolutePath == selectedAlbumPath
                 val matchesPlatform = selectedPlatform == null || item.mediaInfo?.platform == selectedPlatform
                 val matchesTag = selectedTag == null ||
                     (selectedTag!!.startsWith("@") && item.mediaInfo?.creator == selectedTag!!.drop(1)) ||
@@ -268,7 +292,7 @@ fun MediaScreen(
                 val matchesQuery = debouncedQuery.isBlank() ||
                     item.fileName.contains(debouncedQuery, ignoreCase = true) ||
                     (item.mediaInfo?.creator?.contains(debouncedQuery, ignoreCase = true) == true)
-                matchesPlatform && matchesTag && matchesQuery
+                matchesAlbum && matchesPlatform && matchesTag && matchesQuery
             }
             when (sortOrder) {
                 MediaSortOrder.NEWEST -> base.sortedByDescending { it.lastModifiedMs }
@@ -276,6 +300,28 @@ fun MediaScreen(
                 MediaSortOrder.LARGEST -> base.sortedByDescending { it.sizeBytes }
                 MediaSortOrder.NAME_ASC -> base.sortedBy { it.fileName.lowercase(Locale.ROOT) }
             }
+        }
+    }
+
+    val mediaAlbums by produceState(
+        initialValue = emptyList<MediaAlbumBucket>(),
+        visualItems,
+    ) {
+        value = withContext(Dispatchers.Default) {
+            visualItems
+                .groupBy { File(it.path).parentFile?.absolutePath ?: "" }
+                .entries
+                .filter { it.key.isNotEmpty() }
+                .map { (folderPath, items) ->
+                    val sorted = items.sortedByDescending { it.lastModifiedMs }
+                    MediaAlbumBucket(
+                        folderPath = folderPath,
+                        folderName = File(folderPath).name.ifEmpty { "Internal" },
+                        coverItem = sorted.first(),
+                        count = items.size,
+                    )
+                }
+                .sortedByDescending { it.count }
         }
     }
 
@@ -291,6 +337,10 @@ fun MediaScreen(
         }
     }
 
+    val audioQueue = remember(filteredMedia) {
+        filteredMedia.filter { it.category == FileCategory.AUDIO }.map { File(it.path) }
+    }
+
     val openItem: (MediaDisplayItem) -> Unit = { item ->
         if (item.category == FileCategory.IMAGES || item.category == FileCategory.VIDEOS) {
             val idx = filteredVisualGallery.indexOfFirst { it.file.absolutePath == File(item.path).absolutePath }
@@ -299,6 +349,8 @@ fun MediaScreen(
             } else {
                 onPreviewFile(File(item.path))
             }
+        } else if (item.category == FileCategory.AUDIO) {
+            onPlayAudioQueue(File(item.path), audioQueue)
         } else {
             onPreviewFile(File(item.path))
         }
@@ -450,7 +502,7 @@ fun MediaScreen(
             }
         }
 
-        // Bar 2: Single compact row for Category Chips + active filter removable pills
+        // Bar 2: Single compact row for Category Chips + Albums + active filter removable pills
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -459,30 +511,55 @@ fun MediaScreen(
             IconFilterChip(
                 label = "All (${formatCompactCount(visualItems.size)})",
                 icon = Icons.Rounded.PermMedia,
-                selected = selectedCategory == null,
-                onClick = { onSelectCategory(null) },
+                selected = selectedCategory == null && !albumsMode,
+                onClick = {
+                    albumsMode = false
+                    selectedAlbumPath = null
+                    onSelectCategory(null)
+                },
+            )
+            IconFilterChip(
+                label = "Albums (${mediaAlbums.size})",
+                icon = Icons.Rounded.Folder,
+                selected = albumsMode,
+                onClick = {
+                    if (albumsMode) {
+                        albumsMode = false
+                        selectedAlbumPath = null
+                    } else {
+                        albumsMode = true
+                        selectedAlbumPath = null
+                        onSelectCategory(null)
+                    }
+                },
             )
             IconFilterChip(
                 label = "Videos (${formatCompactCount(videoCount)})",
                 icon = Icons.Rounded.VideoLibrary,
-                selected = selectedCategory == FileCategory.VIDEOS,
+                selected = selectedCategory == FileCategory.VIDEOS && !albumsMode,
                 onClick = {
+                    albumsMode = false
+                    selectedAlbumPath = null
                     onSelectCategory(if (selectedCategory == FileCategory.VIDEOS) null else FileCategory.VIDEOS)
                 },
             )
             IconFilterChip(
                 label = "Images (${formatCompactCount(imageCount)})",
                 icon = Icons.Rounded.Image,
-                selected = selectedCategory == FileCategory.IMAGES,
+                selected = selectedCategory == FileCategory.IMAGES && !albumsMode,
                 onClick = {
+                    albumsMode = false
+                    selectedAlbumPath = null
                     onSelectCategory(if (selectedCategory == FileCategory.IMAGES) null else FileCategory.IMAGES)
                 },
             )
             IconFilterChip(
                 label = "Audio (${formatCompactCount(audioCount)})",
                 icon = Icons.Rounded.AudioFile,
-                selected = selectedCategory == FileCategory.AUDIO,
+                selected = selectedCategory == FileCategory.AUDIO && !albumsMode,
                 onClick = {
+                    albumsMode = false
+                    selectedAlbumPath = null
                     onSelectCategory(if (selectedCategory == FileCategory.AUDIO) null else FileCategory.AUDIO)
                 },
             )
@@ -579,7 +656,123 @@ fun MediaScreen(
                     onAction = onRequestPermission,
                 )
             }
-        } else if (filteredMedia.isEmpty()) {
+        } else if (albumsMode && selectedAlbumPath == null) {
+            if (mediaAlbums.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    EmptyStateCard(
+                        icon = Icons.Rounded.Folder,
+                        title = "No albums discovered",
+                        subtitle = "Visual folders with photos or videos will appear here.",
+                    )
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 18.dp + bottomBarPadding),
+                ) {
+                    items(
+                        items = mediaAlbums,
+                        key = { it.folderPath },
+                        contentType = { "album" },
+                    ) { album ->
+                        val coverFile = remember(album.coverItem.path) { File(album.coverItem.path) }
+                        val thumb = thumbnailSlotFor(
+                            file = coverFile,
+                            lastModifiedMs = album.coverItem.lastModifiedMs,
+                            targetPx = 320,
+                            contentUri = album.coverItem.contentUri,
+                        )
+                        Surface(
+                            onClick = { selectedAlbumPath = album.folderPath },
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = MaterialTheme.shapes.large,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1.25f)
+                                        .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (thumb != null) {
+                                        thumb()
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Folder,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(36.dp),
+                                        )
+                                    }
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(8.dp),
+                                    ) {
+                                        Text(
+                                            text = "${album.count}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                    Text(
+                                        text = album.folderName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${album.count} items",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            selectedAlbumPath?.let { albumPath ->
+                Surface(
+                    onClick = { selectedAlbumPath = null },
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    shape = CircleShape,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back to Albums",
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "${File(albumPath).name} · ${filteredMedia.size} items",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            if (filteredMedia.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 EmptyStateCard(
                     icon = Icons.Rounded.PermMedia,
@@ -595,6 +788,8 @@ fun MediaScreen(
                         selectedTag = null
                         searchQuery = ""
                         sortOrder = MediaSortOrder.NEWEST
+                        selectedAlbumPath = null
+                        albumsMode = false
                         onSelectCategory(null)
                     },
                 )
@@ -771,6 +966,7 @@ fun MediaScreen(
                     }
                 }
             }
+        }
         }
     }
 

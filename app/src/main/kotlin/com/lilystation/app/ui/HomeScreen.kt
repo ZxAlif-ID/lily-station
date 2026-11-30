@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -67,16 +68,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lilystation.app.R
-import com.lilystation.app.engine.StorageTreemapBuilder
 import com.lilystation.app.preview.ThumbnailCache
 import com.lilystation.core.designsystem.component.EmptyStateCard
 import com.lilystation.core.designsystem.component.FileListRow
 import com.lilystation.core.designsystem.component.StorageOverviewCard
-import com.lilystation.core.designsystem.component.TierStatCard
 import com.lilystation.core.model.DiscoveredFile
 import com.lilystation.core.model.FileCategory
 import com.lilystation.core.model.StorageScanResult
@@ -161,12 +161,15 @@ fun HomeScreen(
     val junkBytes = remember(junkFiles) { junkFiles.sumOf { it.sizeBytes } }
     val largeFiles = scanResult?.largeFiles.orEmpty()
     val largeBytes = remember(largeFiles) { largeFiles.sumOf { it.sizeBytes } }
-    val treemapNodes = remember(scanResult) { StorageTreemapBuilder.build(scanResult) }
+    val topFolders = remember(scanResult) { scanResult?.topFolders.orEmpty().take(6) }
+    val maxFolderBytes = remember(topFolders) {
+        topFolders.maxOfOrNull { it.totalBytes }?.coerceAtLeast(1L) ?: 1L
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + bottomBarPadding),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp + bottomBarPadding),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (showHomeBanner) {
             item(key = "homeHeroBanner") {
@@ -197,55 +200,51 @@ fun HomeScreen(
             )
         }
 
+        // Compact 2x2 Pillar Grid
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    TierStatCard(
-                        title = "Instant Vault",
+                    CompactPillarTile(
+                        title = "Vault",
                         metric = formatBytes(vaultBytes),
-                        badge = "${scanResult?.tierCounts?.get(StorageTier.INSTANT_VAULT) ?: 0} files",
+                        sub = "${scanResult?.tierCounts?.get(StorageTier.INSTANT_VAULT) ?: 0} files",
                         icon = Icons.Rounded.Lock,
-                        statusIcon = Icons.Rounded.CheckCircle,
-                        statusTint = MaterialTheme.colorScheme.secondary,
+                        tint = MaterialTheme.colorScheme.secondary,
                         onClick = onNavigateVault,
                         modifier = Modifier.weight(1f),
                     )
-                    TierStatCard(
+                    CompactPillarTile(
                         title = "Media Hub",
                         metric = formatBytes(mediaBytes),
-                        badge = "${scanResult?.tierCounts?.get(StorageTier.MEDIA_COLLECTOR) ?: 0} files",
+                        sub = "${scanResult?.tierCounts?.get(StorageTier.MEDIA_COLLECTOR) ?: 0} files",
                         icon = Icons.Rounded.PermMedia,
-                        statusIcon = Icons.Rounded.Sync,
-                        statusTint = MaterialTheme.colorScheme.primary,
+                        tint = MaterialTheme.colorScheme.primary,
                         onClick = { onNavigateMedia(null) },
                         modifier = Modifier.weight(1f),
                     )
                 }
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    TierStatCard(
-                        title = "Cold Archive",
+                    CompactPillarTile(
+                        title = "Archives",
                         metric = formatBytes(archiveBytes),
-                        badge = "${scanResult?.tierCounts?.get(StorageTier.COLD_ARCHIVE) ?: 0} items",
+                        sub = "${scanResult?.tierCounts?.get(StorageTier.COLD_ARCHIVE) ?: 0} items",
                         icon = Icons.Rounded.Archive,
-                        statusIcon = Icons.Rounded.FolderZip,
-                        statusTint = MaterialTheme.colorScheme.tertiary,
-                        onClick = { onNavigateBackup(BackupSectionTarget.OVERVIEW) },
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        onClick = { onNavigateBackup(BackupSectionTarget.ARCHIVES) },
                         modifier = Modifier.weight(1f),
                     )
-                    TierStatCard(
-                        title = "Smart Ignore",
+                    CompactPillarTile(
+                        title = "Ignored",
                         metric = "${scanResult?.ignoredCount ?: 0}",
-                        badge = "${formatBytes(scanResult?.ignoredBytes ?: 0L)} cache",
+                        sub = formatBytes(scanResult?.ignoredBytes ?: 0L),
                         icon = Icons.Rounded.FilterAltOff,
-                        statusIcon = Icons.Rounded.CleaningServices,
-                        statusTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         onClick = { onNavigateBackup(BackupSectionTarget.JUNK_CLEANER) },
                         modifier = Modifier.weight(1f),
                     )
@@ -253,78 +252,69 @@ fun HomeScreen(
             }
         }
 
+        // Icon-First 5-Tool Quick Actions Strip
         item {
-            Text(
-                text = "Smart Clean & Tools",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = MaterialTheme.shapes.large,
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                SmartToolQuickCard(
-                    title = "Large Files",
-                    metric = "${largeFiles.size} (${formatBytes(largeBytes)})",
-                    icon = Icons.Rounded.Inventory2,
-                    tint = MaterialTheme.colorScheme.primary,
-                    onClick = { onNavigateBackup(BackupSectionTarget.LARGE_FILES) },
-                    modifier = Modifier.weight(1f),
-                )
-                SmartToolQuickCard(
-                    title = "Duplicates",
-                    metric = "${scanResult?.duplicateCount ?: 0} flagged",
-                    icon = Icons.Rounded.ContentCopy,
-                    tint = MaterialTheme.colorScheme.secondary,
-                    onClick = { onNavigateBackup(BackupSectionTarget.DUPLICATES) },
-                    modifier = Modifier.weight(1f),
-                )
-                SmartToolQuickCard(
-                    title = "Junk Cache",
-                    metric = if (junkFiles.isEmpty()) "Clean" else formatBytes(junkBytes),
-                    icon = Icons.Rounded.CleaningServices,
-                    tint = MaterialTheme.colorScheme.tertiary,
-                    onClick = { onNavigateBackup(BackupSectionTarget.JUNK_CLEANER) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                SmartToolQuickCard(
-                    title = "Recycle Bin",
-                    metric = if (trashCount == 0) "Empty" else "$trashCount (${formatBytes(trashBytes)})",
-                    icon = Icons.Rounded.DeleteOutline,
-                    tint = MaterialTheme.colorScheme.secondary,
-                    onClick = onOpenTrash,
-                    modifier = Modifier.weight(1f),
-                )
-                SmartToolQuickCard(
-                    title = "APK Extractor",
-                    metric = "Backup installed",
-                    icon = Icons.Rounded.InstallMobile,
-                    tint = MaterialTheme.colorScheme.primary,
-                    onClick = onOpenApkExtractor,
-                    modifier = Modifier.weight(1f),
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    QuickToolIconButton(
+                        label = "Large",
+                        badge = "${largeFiles.size}",
+                        icon = Icons.Rounded.Inventory2,
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = { onNavigateBackup(BackupSectionTarget.LARGE_FILES) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    QuickToolIconButton(
+                        label = "Dupes",
+                        badge = "${scanResult?.duplicateCount ?: 0}",
+                        icon = Icons.Rounded.ContentCopy,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        onClick = { onNavigateBackup(BackupSectionTarget.DUPLICATES) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    QuickToolIconButton(
+                        label = "Junk",
+                        badge = if (junkFiles.isEmpty()) "0" else formatBytes(junkBytes),
+                        icon = Icons.Rounded.CleaningServices,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        onClick = { onNavigateBackup(BackupSectionTarget.JUNK_CLEANER) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    QuickToolIconButton(
+                        label = "Trash",
+                        badge = if (trashCount == 0) "0" else "$trashCount",
+                        icon = Icons.Rounded.DeleteOutline,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        onClick = onOpenTrash,
+                        modifier = Modifier.weight(1f),
+                    )
+                    QuickToolIconButton(
+                        label = "APKs",
+                        badge = "Backup",
+                        icon = Icons.Rounded.InstallMobile,
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = onOpenApkExtractor,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
 
         item {
-            Text(
-                text = "Categories",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val counts = scanResult?.categoryCounts.orEmpty()
                 QuickCategoryChip(
@@ -350,10 +340,10 @@ fun HomeScreen(
                 QuickCategoryChip(
                     label = "Archives (${counts[FileCategory.ARCHIVES] ?: 0})",
                     icon = Icons.Rounded.FolderZip,
-                    onClick = { onNavigateBackup(BackupSectionTarget.OVERVIEW) },
+                    onClick = { onNavigateBackup(BackupSectionTarget.ARCHIVES) },
                 )
                 QuickCategoryChip(
-                    label = "APKs (${counts[FileCategory.APKS] ?: 0})",
+                    label = "Installers (${counts[FileCategory.APKS] ?: 0})",
                     icon = Icons.Rounded.InstallMobile,
                     onClick = { apkSheetOpen = true },
                 )
@@ -362,12 +352,6 @@ fun HomeScreen(
 
         if (pinnedFolders.isNotEmpty()) {
             item(key = "pinnedFoldersSection") {
-                Text(
-                    text = "Pinned Folders",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -407,16 +391,6 @@ fun HomeScreen(
             }
         }
 
-        if (treemapNodes.isNotEmpty()) {
-            item(key = "storageTreemapSection") {
-                StorageTreemapCard(
-                    nodes = treemapNodes,
-                    onOpenFolder = { folderPath -> onNavigateFiles(folderPath) },
-                )
-            }
-        }
-
-        val folders = scanResult?.topFolders.orEmpty()
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -424,7 +398,7 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Discovered Folders",
+                    text = "Top Folders",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -440,7 +414,7 @@ fun HomeScreen(
             }
         }
 
-        if (folders.isEmpty()) {
+        if (topFolders.isEmpty()) {
             item {
                 EmptyStateCard(
                     icon = Icons.Rounded.FolderOpen,
@@ -458,70 +432,88 @@ fun HomeScreen(
             }
         } else {
             items(
-                items = folders.take(10),
+                items = topFolders,
                 key = { it.path },
                 contentType = { "folder" },
             ) { folder ->
+                val colorScheme = MaterialTheme.colorScheme
+                val ratio = (folder.totalBytes.toFloat() / maxFolderBytes.toFloat()).coerceIn(0.04f, 1f)
+                val catTint = categoryTint(folder.dominantCategory, colorScheme)
                 Surface(
                     onClick = { onNavigateFiles(folder.path) },
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     shape = MaterialTheme.shapes.large,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.weight(1f),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)),
-                                contentAlignment = Alignment.Center,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f),
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(catTint.copy(alpha = 0.16f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = categoryIcon(folder.dominantCategory, isDirectory = false),
+                                        contentDescription = null,
+                                        tint = catTint,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = folder.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${folder.fileCount} files • ${folder.dominantCategory.label}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = formatBytes(folder.totalBytes),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = catTint,
+                                )
                                 Icon(
-                                    imageVector = Icons.Rounded.Folder,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                            Column {
-                                Text(
-                                    text = folder.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = "${folder.fileCount} files • ${folder.dominantCategory.label}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = "Open folder",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = formatBytes(folder.totalBytes),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = "Open folder",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
+                        LinearProgressIndicator(
+                            progress = { ratio },
+                            color = catTint,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(CircleShape),
+                        )
                     }
                 }
             }
@@ -624,9 +616,10 @@ private fun HomeHeroBannerCard(
 }
 
 @Composable
-private fun SmartToolQuickCard(
+private fun CompactPillarTile(
     title: String,
     metric: String,
+    sub: String,
     icon: ImageVector,
     tint: Color,
     onClick: () -> Unit,
@@ -634,17 +627,18 @@ private fun SmartToolQuickCard(
 ) {
     Surface(
         onClick = onClick,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = MaterialTheme.colorScheme.surfaceContainer,
         shape = MaterialTheme.shapes.large,
         modifier = modifier,
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(34.dp)
                     .clip(CircleShape)
                     .background(tint.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center,
@@ -656,19 +650,82 @@ private fun SmartToolQuickCard(
                     modifier = Modifier.size(18.dp),
                 )
             }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = metric,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = sub,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickToolIconButton(
+    label: String,
+    badge: String,
+    icon: ImageVector,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        color = Color.Transparent,
+        shape = MaterialTheme.shapes.medium,
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 4.dp, horizontal = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(tint.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = tint,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
             Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
             Text(
-                text = metric,
+                text = badge,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
         }
     }
