@@ -8,7 +8,7 @@ import android.view.LayoutInflater
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -671,9 +671,9 @@ fun InAppVideoPlayerPane(
     chromeVisible: Boolean,
     onSetChromeVisible: (Boolean) -> Unit,
     onScrubbingChanged: (Boolean) -> Unit,
-    onShare: () -> Unit,
+    onShare: (() -> Unit)? = null,
     onOpenExternal: () -> Unit,
-    onRequestDelete: () -> Unit,
+    onRequestDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -1013,7 +1013,7 @@ fun InAppVideoPlayerPane(
                             },
                             onScrubFinish = {
                                 val seekTarget = (seekFractionDraft * safeDur).toLong().coerceIn(0L, safeDur)
-                                player.seekTo(seekTarget)
+                                playerInstance?.seekTo(seekTarget)
                                 positionMs = seekTarget
                                 isSeeking = false
                                 onScrubbingChanged(false)
@@ -1046,7 +1046,7 @@ fun InAppVideoPlayerPane(
                             IconButton(
                                 onClick = {
                                     isMuted = !isMuted
-                                    player.volume = if (isMuted) 0f else 1f
+                                    playerInstance?.volume = if (isMuted) 0f else 1f
                                     interactionNonce++
                                 },
                                 modifier = Modifier.size(38.dp),
@@ -1062,7 +1062,7 @@ fun InAppVideoPlayerPane(
                             Surface(
                                 onClick = {
                                     speedIdx = (speedIdx + 1) % speedOptions.size
-                                    player.setPlaybackSpeed(speedOptions[speedIdx])
+                                    playerInstance?.setPlaybackSpeed(speedOptions[speedIdx])
                                     interactionNonce++
                                 },
                                 color = Color.White.copy(alpha = 0.14f),
@@ -1090,7 +1090,8 @@ fun InAppVideoPlayerPane(
                             IconButton(
                                 onClick = {
                                     isLooping = !isLooping
-                                    player.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                                    playerInstance?.repeatMode =
+                                        if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
                                     interactionNonce++
                                 },
                                 modifier = Modifier.size(38.dp),
@@ -1103,16 +1104,18 @@ fun InAppVideoPlayerPane(
                                 )
                             }
 
-                            IconButton(
-                                onClick = onShare,
-                                modifier = Modifier.size(38.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Share,
-                                    contentDescription = "Share video",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(19.dp),
-                                )
+                            if (onShare != null) {
+                                IconButton(
+                                    onClick = onShare,
+                                    modifier = Modifier.size(38.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = "Share video",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
                             }
 
                             IconButton(
@@ -1127,16 +1130,18 @@ fun InAppVideoPlayerPane(
                                 )
                             }
 
-                            IconButton(
-                                onClick = onRequestDelete,
-                                modifier = Modifier.size(38.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Delete,
-                                    contentDescription = "Delete video",
-                                    tint = MaterialTheme.colorScheme.error.copy(alpha = 0.92f),
-                                    modifier = Modifier.size(19.dp),
-                                )
+                            if (onRequestDelete != null) {
+                                IconButton(
+                                    onClick = onRequestDelete,
+                                    modifier = Modifier.size(38.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = "Delete video",
+                                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.92f),
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1157,8 +1162,8 @@ private fun SlimVideoSeekBar(
     onScrubFinish: () -> Unit,
 ) {
     val activeColor = MaterialTheme.colorScheme.primary
-    val thumbRadius by animateDpAsState(
-        targetValue = if (isScrubbing) 8.dp else 6.dp,
+    val thumbRadiusDp by animateFloatAsState(
+        targetValue = if (isScrubbing) 8f else 6f,
         animationSpec = LilyMotion.TactileSpring,
         label = "seekThumbRadius",
     )
@@ -1225,10 +1230,11 @@ private fun SlimVideoSeekBar(
                 )
             }
 
-            val thumbX = (size.width * clampedProgress).coerceIn(thumbRadius.toPx(), size.width - thumbRadius.toPx())
+            val thumbRadiusPx = thumbRadiusDp.dp.toPx()
+            val thumbX = (size.width * clampedProgress).coerceIn(thumbRadiusPx, size.width - thumbRadiusPx)
             drawCircle(
                 color = Color.White,
-                radius = thumbRadius.toPx(),
+                radius = thumbRadiusPx,
                 center = Offset(thumbX, centerY),
             )
         }

@@ -221,7 +221,11 @@ fun FilePreviewDialog(
                         onExtractRequest = { onExtractRequest(file) },
                     )
                     PreviewKind.APK -> ApkPreviewPane(file = file)
-                    PreviewKind.VIDEO -> VideoPreviewPane(file = file, onPlayExternal = { openHandler(file) })
+                    PreviewKind.VIDEO -> VideoPreviewPane(
+                        file = file,
+                        onShare = { shareHandler(file) },
+                        onPlayExternal = { openHandler(file) },
+                    )
                     PreviewKind.BINARY -> FallbackPreviewPane(file = file, onOpenExternal = { openHandler(file) })
                 }
             }
@@ -1265,7 +1269,11 @@ private fun ApkMetaLine(label: String, value: String) {
 // ---------------------------------------------------------------- Video & Fallback
 
 @Composable
-private fun VideoPreviewPane(file: File, onPlayExternal: () -> Unit) {
+private fun VideoPreviewPane(
+    file: File,
+    onShare: () -> Unit,
+    onPlayExternal: () -> Unit,
+) {
     var chromeVisible by remember(file.absolutePath) { mutableStateOf(true) }
     val resolvedUri = remember(file.absolutePath) { ThumbnailCache.uriForPath(file.absolutePath) }
     InAppVideoPlayerPane(
@@ -1273,8 +1281,11 @@ private fun VideoPreviewPane(file: File, onPlayExternal: () -> Unit) {
         contentUri = resolvedUri,
         isActivePage = true,
         chromeVisible = chromeVisible,
-        onToggleChrome = { chromeVisible = !chromeVisible },
+        onSetChromeVisible = { chromeVisible = it },
+        onScrubbingChanged = {},
+        onShare = onShare,
         onOpenExternal = onPlayExternal,
+        onRequestDelete = null,
     )
 }
 
