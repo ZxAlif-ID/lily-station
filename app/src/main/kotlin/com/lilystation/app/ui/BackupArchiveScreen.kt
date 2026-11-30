@@ -61,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lilystation.app.engine.FileOpsEngine
 import com.lilystation.core.designsystem.component.AnimatedWavyProgressBar
@@ -102,6 +103,7 @@ fun BackupArchiveScreen(
     onRequestExtract: (File, File) -> Unit,
     onFilesystemChanged: () -> Unit,
     onShowMessage: (String) -> Unit,
+    bottomBarPadding: Dp = 0.dp,
 ) {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -144,7 +146,7 @@ fun BackupArchiveScreen(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + bottomBarPadding),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (!hasStorageAccess) {

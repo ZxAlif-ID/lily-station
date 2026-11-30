@@ -1,26 +1,49 @@
 package com.lilystation.app.ui
 
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GridView
@@ -28,23 +51,40 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PermMedia
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.lilystation.app.engine.MediaItemRecord
 import com.lilystation.app.preview.GalleryMediaItem
@@ -52,11 +92,20 @@ import com.lilystation.core.designsystem.component.EmptyStateCard
 import com.lilystation.core.designsystem.component.FileGridTile
 import com.lilystation.core.designsystem.component.FileListRow
 import com.lilystation.core.designsystem.component.IconFilterChip
+import com.lilystation.core.designsystem.theme.LilyMotion
 import com.lilystation.core.model.FileCategory
 import com.lilystation.core.model.MediaPlatform
 import com.lilystation.core.model.ParsedMediaItem
 import com.lilystation.core.model.StorageScanResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @Immutable
 private data class MediaDisplayItem(
@@ -70,6 +119,21 @@ private data class MediaDisplayItem(
     val mediaInfo: ParsedMediaItem?,
 )
 
+private enum class MediaSortOrder(val label: String) {
+    NEWEST("Newest"),
+    OLDEST("Oldest"),
+    LARGEST("Largest"),
+    NAME_ASC("Name A-Z"),
+}
+
+private enum class MediaLayoutMode(val columns: Int, val shortLabel: String) {
+    GRID_2(2, "2x"),
+    GRID_3(3, "3x"),
+    GRID_4(4, "4x"),
+    LIST(0, "List"),
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun MediaScreen(
     hasStorageAccess: Boolean,
@@ -81,11 +145,21 @@ fun MediaScreen(
     onPreviewFile: (File) -> Unit,
     onOpenGallery: (List<GalleryMediaItem>, Int) -> Unit,
     onShowDetails: (File) -> Unit,
+    bottomBarPadding: Dp = 0.dp,
 ) {
+    val scope = rememberCoroutineScope()
     var searchQuery by remember { mutableStateOf("") }
+    var debouncedQuery by remember { mutableStateOf("") }
     var selectedPlatform by remember { mutableStateOf<MediaPlatform?>(null) }
     var selectedTag by remember { mutableStateOf<String?>(null) }
-    var isGridView by remember { mutableStateOf(true) }
+    var sortOrder by remember { mutableStateOf(MediaSortOrder.NEWEST) }
+    var layoutMode by remember { mutableStateOf(MediaLayoutMode.GRID_3) }
+    var filterSheetOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(searchQuery) {
+        delay(180L)
+        debouncedQuery = searchQuery
+    }
 
     val mergedItems = remember(mediaStoreItems, scanResult) {
         if (mediaStoreItems.isNotEmpty()) {
@@ -153,19 +227,35 @@ fun MediaScreen(
             file.mediaInfo?.creator?.let { tags.add("@$it") }
             file.mediaInfo?.tags?.forEach { tags.add(it) }
         }
-        tags.take(15)
+        tags.take(18)
     }
 
-    val filteredMedia = remember(categoryFiltered, searchQuery, selectedPlatform, selectedTag) {
-        categoryFiltered.filter { item ->
-            val matchesPlatform = selectedPlatform == null || item.mediaInfo?.platform == selectedPlatform
-            val matchesTag = selectedTag == null ||
-                (selectedTag!!.startsWith("@") && item.mediaInfo?.creator == selectedTag!!.drop(1)) ||
-                (item.mediaInfo?.tags?.contains(selectedTag) == true)
-            val matchesQuery = searchQuery.isBlank() ||
-                item.fileName.contains(searchQuery, ignoreCase = true) ||
-                (item.mediaInfo?.creator?.contains(searchQuery, ignoreCase = true) == true)
-            matchesPlatform && matchesTag && matchesQuery
+    // Background debounced filtering & sorting for smooth performance across 12,000+ files
+    val filteredMedia by produceState(
+        initialValue = categoryFiltered,
+        categoryFiltered,
+        debouncedQuery,
+        selectedPlatform,
+        selectedTag,
+        sortOrder,
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val base = categoryFiltered.filter { item ->
+                val matchesPlatform = selectedPlatform == null || item.mediaInfo?.platform == selectedPlatform
+                val matchesTag = selectedTag == null ||
+                    (selectedTag!!.startsWith("@") && item.mediaInfo?.creator == selectedTag!!.drop(1)) ||
+                    (item.mediaInfo?.tags?.contains(selectedTag) == true)
+                val matchesQuery = debouncedQuery.isBlank() ||
+                    item.fileName.contains(debouncedQuery, ignoreCase = true) ||
+                    (item.mediaInfo?.creator?.contains(debouncedQuery, ignoreCase = true) == true)
+                matchesPlatform && matchesTag && matchesQuery
+            }
+            when (sortOrder) {
+                MediaSortOrder.NEWEST -> base.sortedByDescending { it.lastModifiedMs }
+                MediaSortOrder.OLDEST -> base.sortedBy { it.lastModifiedMs }
+                MediaSortOrder.LARGEST -> base.sortedByDescending { it.sizeBytes }
+                MediaSortOrder.NAME_ASC -> base.sortedBy { it.fileName.lowercase(Locale.ROOT) }
+            }
         }
     }
 
@@ -194,13 +284,31 @@ fun MediaScreen(
         }
     }
 
+    val activeFilterCount = listOfNotNull(
+        selectedPlatform,
+        selectedTag,
+        sortOrder.takeIf { it != MediaSortOrder.NEWEST },
+    ).size
+
+    val gridState = rememberLazyGridState()
+    val listState = rememberLazyListState()
+    val isGrid = layoutMode != MediaLayoutMode.LIST
+    val firstVisibleIdx by remember(isGrid) {
+        derivedStateOf {
+            if (isGrid) gridState.firstVisibleItemIndex else listState.firstVisibleItemIndex
+        }
+    }
+    val showJumpToTop by remember {
+        derivedStateOf { firstVisibleIdx > 18 }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Search + Grid/List Toggle Row
+        // Bar 1: Search Pill + Filter Sheet Trigger + Grid Density Cycle
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -256,32 +364,86 @@ fun MediaScreen(
                 }
             }
 
+            // Filter & Sort sheet button with active badge
             Surface(
-                onClick = { isGridView = !isGridView },
+                onClick = { filterSheetOpen = true },
+                color = if (activeFilterCount > 0) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                contentColor = if (activeFilterCount > 0) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                shape = CircleShape,
+            ) {
+                Row(
+                    modifier = Modifier.padding(
+                        horizontal = if (activeFilterCount > 0) 12.dp else 10.dp,
+                        vertical = 10.dp,
+                    ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = "Filters & sort",
+                        modifier = Modifier.size(20.dp),
+                    )
+                    if (activeFilterCount > 0) {
+                        Text(
+                            text = activeFilterCount.toString(),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+
+            // Layout density cycler: 2x -> 3x -> 4x -> List
+            Surface(
+                onClick = {
+                    val entries = MediaLayoutMode.entries
+                    layoutMode = entries[(layoutMode.ordinal + 1) % entries.size]
+                },
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shape = CircleShape,
             ) {
-                Icon(
-                    imageVector = if (isGridView) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
-                    contentDescription = if (isGridView) "List view" else "Grid view",
-                    modifier = Modifier.padding(10.dp).size(20.dp),
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isGrid) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.ViewList,
+                        contentDescription = "Cycle layout density",
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = layoutMode.shortLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
 
-        // Category Filter Row (All Media / Videos / Images / Audio)
+        // Bar 2: Single compact row for Category Chips + active filter removable pills
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             IconFilterChip(
-                label = "All (${visualItems.size})",
+                label = "All (${formatCompactCount(visualItems.size)})",
                 icon = Icons.Rounded.PermMedia,
                 selected = selectedCategory == null,
                 onClick = { onSelectCategory(null) },
             )
             IconFilterChip(
-                label = "Videos ($videoCount)",
+                label = "Videos (${formatCompactCount(videoCount)})",
                 icon = Icons.Rounded.VideoLibrary,
                 selected = selectedCategory == FileCategory.VIDEOS,
                 onClick = {
@@ -289,7 +451,7 @@ fun MediaScreen(
                 },
             )
             IconFilterChip(
-                label = "Images ($imageCount)",
+                label = "Images (${formatCompactCount(imageCount)})",
                 icon = Icons.Rounded.Image,
                 selected = selectedCategory == FileCategory.IMAGES,
                 onClick = {
@@ -297,59 +459,31 @@ fun MediaScreen(
                 },
             )
             IconFilterChip(
-                label = "Audio ($audioCount)",
+                label = "Audio (${formatCompactCount(audioCount)})",
                 icon = Icons.Rounded.AudioFile,
                 selected = selectedCategory == FileCategory.AUDIO,
                 onClick = {
                     onSelectCategory(if (selectedCategory == FileCategory.AUDIO) null else FileCategory.AUDIO)
                 },
             )
-        }
 
-        // Platform Filter Row
-        if (discoveredPlatforms.isNotEmpty() && selectedCategory != FileCategory.AUDIO) {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                IconFilterChip(
-                    label = "All Platforms",
-                    icon = Icons.Rounded.PermMedia,
-                    selected = selectedPlatform == null,
-                    onClick = { selectedPlatform = null },
+            selectedPlatform?.let { platform ->
+                ActiveRemovableChip(
+                    label = platform.displayName,
+                    onRemove = { selectedPlatform = null },
                 )
-                discoveredPlatforms.forEach { platform ->
-                    val count = platformCounts[platform] ?: 0
-                    IconFilterChip(
-                        label = "${platform.displayName} ($count)",
-                        icon = if (platform == MediaPlatform.SCREENSHOTS) {
-                            Icons.Rounded.PhotoCamera
-                        } else {
-                            Icons.Rounded.PlayCircle
-                        },
-                        selected = selectedPlatform == platform,
-                        onClick = {
-                            selectedPlatform = if (selectedPlatform == platform) null else platform
-                        },
-                    )
-                }
             }
-        }
-
-        // Creator & Tag Filter Row
-        if (discoveredTags.isNotEmpty()) {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                discoveredTags.forEach { tag ->
-                    FilterChip(
-                        selected = selectedTag == tag,
-                        onClick = { selectedTag = if (selectedTag == tag) null else tag },
-                        label = { Text(tag, maxLines = 1) },
-                        shape = CircleShape,
-                    )
-                }
+            selectedTag?.let { tag ->
+                ActiveRemovableChip(
+                    label = tag,
+                    onRemove = { selectedTag = null },
+                )
+            }
+            if (sortOrder != MediaSortOrder.NEWEST) {
+                ActiveRemovableChip(
+                    label = sortOrder.label,
+                    onRemove = { sortOrder = MediaSortOrder.NEWEST },
+                )
             }
         }
 
@@ -368,7 +502,7 @@ fun MediaScreen(
                 EmptyStateCard(
                     icon = Icons.Rounded.PermMedia,
                     title = "No media matched",
-                    subtitle = "Adjust your search or filter chips to view indexed media.",
+                    subtitle = "Adjust your search or filter sheet to view indexed media.",
                     actionLabel = if (selectedPlatform != null || selectedTag != null || searchQuery.isNotEmpty() || selectedCategory != null) {
                         "Reset Filters"
                     } else {
@@ -378,84 +512,425 @@ fun MediaScreen(
                         selectedPlatform = null
                         selectedTag = null
                         searchQuery = ""
+                        sortOrder = MediaSortOrder.NEWEST
                         onSelectCategory(null)
                     },
                 )
             }
-        } else if (isGridView) {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 20.dp),
-            ) {
-                items(
-                    items = filteredMedia,
-                    key = { it.path },
-                    contentType = { it.category },
-                ) { item ->
-                    val file = remember(item.path) { File(item.path) }
-                    val colorScheme = MaterialTheme.colorScheme
-                    val creatorPrefix = item.mediaInfo?.creator?.let { "@$it • " } ?: ""
-                    val durationBadge = if (item.category == FileCategory.VIDEOS && item.durationMs > 0L) {
-                        formatDuration(item.durationMs)
-                    } else {
-                        null
+        } else {
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (isGrid) {
+                    val cols = layoutMode.columns.coerceAtLeast(2)
+                    val compactTile = cols >= 3
+                    val thumbPx = when (cols) {
+                        4 -> 180
+                        3 -> 220
+                        else -> 280
                     }
-                    FileGridTile(
-                        title = item.fileName,
-                        meta = "$creatorPrefix${formatBytes(item.sizeBytes)}",
-                        icon = categoryIcon(item.category),
-                        iconTint = categoryTint(item.category, colorScheme),
-                        thumbnail = thumbnailSlotFor(
-                            file = file,
-                            lastModifiedMs = item.lastModifiedMs,
-                            targetPx = 280,
-                            contentUri = item.contentUri,
-                        ),
-                        durationBadge = durationBadge,
-                        modifier = Modifier.animateItem(),
-                        onClick = { openItem(item) },
-                        onLongClick = { onShowDetails(file) },
+                    LazyVerticalGrid(
+                        state = gridState,
+                        columns = GridCells.Fixed(cols),
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(if (compactTile) 6.dp else 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (compactTile) 6.dp else 10.dp),
+                        contentPadding = PaddingValues(top = 2.dp, bottom = 18.dp + bottomBarPadding),
+                    ) {
+                        items(
+                            items = filteredMedia,
+                            key = { it.path },
+                            contentType = { it.category },
+                        ) { item ->
+                            val file = remember(item.path) { File(item.path) }
+                            val colorScheme = MaterialTheme.colorScheme
+                            val creatorPrefix = item.mediaInfo?.creator?.let { "@$it • " } ?: ""
+                            val durationBadge = if (item.category == FileCategory.VIDEOS && item.durationMs > 0L) {
+                                formatDuration(item.durationMs)
+                            } else {
+                                null
+                            }
+                            FileGridTile(
+                                title = item.fileName,
+                                meta = "$creatorPrefix${formatBytes(item.sizeBytes)}",
+                                icon = categoryIcon(item.category),
+                                iconTint = categoryTint(item.category, colorScheme),
+                                thumbnail = thumbnailSlotFor(
+                                    file = file,
+                                    lastModifiedMs = item.lastModifiedMs,
+                                    targetPx = thumbPx,
+                                    contentUri = item.contentUri,
+                                ),
+                                durationBadge = durationBadge,
+                                compact = compactTile,
+                                modifier = Modifier.animateItem(),
+                                onClick = { openItem(item) },
+                                onLongClick = { onShowDetails(file) },
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        contentPadding = PaddingValues(top = 2.dp, bottom = 18.dp + bottomBarPadding),
+                    ) {
+                        items(
+                            items = filteredMedia,
+                            key = { it.path },
+                            contentType = { it.category },
+                        ) { item ->
+                            val file = remember(item.path) { File(item.path) }
+                            val colorScheme = MaterialTheme.colorScheme
+                            val platformPart = item.mediaInfo?.platform?.displayName ?: item.category.label
+                            val creatorPart = item.mediaInfo?.creator?.let { " • @$it" } ?: ""
+                            val durPart = if (item.durationMs > 0L) " • ${formatDuration(item.durationMs)}" else ""
+                            FileListRow(
+                                title = item.fileName,
+                                subtitle = "$platformPart$creatorPart$durPart • ${formatCompactDate(item.lastModifiedMs)}",
+                                trailingMeta = formatBytes(item.sizeBytes),
+                                icon = categoryIcon(item.category),
+                                iconTint = categoryTint(item.category, colorScheme),
+                                thumbnail = thumbnailSlotFor(
+                                    file = file,
+                                    lastModifiedMs = item.lastModifiedMs,
+                                    targetPx = 144,
+                                    contentUri = item.contentUri,
+                                ),
+                                modifier = Modifier.animateItem(),
+                                onClick = { openItem(item) },
+                                onLongClick = { onShowDetails(file) },
+                                onMoreClick = { onShowDetails(file) },
+                            )
+                        }
+                    }
+                }
+
+                // Draggable Fast-Scroll Rail with Month/Year Bubble for large collections
+                if (filteredMedia.size > 40) {
+                    MediaFastScrollRail(
+                        totalItems = filteredMedia.size,
+                        currentFirstIndex = firstVisibleIdx,
+                        labelForIndex = { idx ->
+                            val item = filteredMedia.getOrNull(idx)
+                            if (item != null && item.lastModifiedMs > 0L) {
+                                formatMonthYear(item.lastModifiedMs)
+                            } else {
+                                "#${idx + 1}"
+                            }
+                        },
+                        onScrubIndex = { idx ->
+                            scope.launch {
+                                if (isGrid) {
+                                    gridState.scrollToItem(idx)
+                                } else {
+                                    listState.scrollToItem(idx)
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(top = 8.dp, bottom = bottomBarPadding + 58.dp),
                     )
                 }
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                contentPadding = PaddingValues(bottom = 20.dp),
-            ) {
-                items(
-                    items = filteredMedia,
-                    key = { it.path },
-                    contentType = { it.category },
-                ) { item ->
-                    val file = remember(item.path) { File(item.path) }
-                    val colorScheme = MaterialTheme.colorScheme
-                    val platformPart = item.mediaInfo?.platform?.displayName ?: item.category.label
-                    val creatorPart = item.mediaInfo?.creator?.let { " • @$it" } ?: ""
-                    val durPart = if (item.durationMs > 0L) " • ${formatDuration(item.durationMs)}" else ""
-                    FileListRow(
-                        title = item.fileName,
-                        subtitle = "$platformPart$creatorPart$durPart • ${formatCompactDate(item.lastModifiedMs)}",
-                        trailingMeta = formatBytes(item.sizeBytes),
-                        icon = categoryIcon(item.category),
-                        iconTint = categoryTint(item.category, colorScheme),
-                        thumbnail = thumbnailSlotFor(
-                            file = file,
-                            lastModifiedMs = item.lastModifiedMs,
-                            targetPx = 144,
-                            contentUri = item.contentUri,
-                        ),
-                        modifier = Modifier.animateItem(),
-                        onClick = { openItem(item) },
-                        onLongClick = { onShowDetails(file) },
-                        onMoreClick = { onShowDetails(file) },
-                    )
+
+                // Floating Jump-to-Top button
+                AnimatedVisibility(
+                    visible = showJumpToTop,
+                    enter = fadeIn(LilyMotion.EffectsSpring) + scaleIn(LilyMotion.TactileSpring),
+                    exit = fadeOut(LilyMotion.EffectsSpring) + scaleOut(LilyMotion.EffectsSpring),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 6.dp, bottom = bottomBarPadding + 12.dp),
+                ) {
+                    Surface(
+                        onClick = {
+                            scope.launch {
+                                if (isGrid) {
+                                    gridState.animateScrollToItem(0)
+                                } else {
+                                    listState.animateScrollToItem(0)
+                                }
+                            }
+                        },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
+                        contentColor = MaterialTheme.colorScheme.primary,
+                        shadowElevation = 6.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                    ) {
+                        Box(
+                            modifier = Modifier.size(44.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowUpward,
+                                contentDescription = "Jump to top",
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
     }
+
+    // Filter & Sort Bottom Sheet
+    if (filterSheetOpen) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { filterSheetOpen = false },
+            sheetState = sheetState,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Media Filters & Sort",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (activeFilterCount > 0) {
+                        OutlinedButton(
+                            onClick = {
+                                selectedPlatform = null
+                                selectedTag = null
+                                sortOrder = MediaSortOrder.NEWEST
+                            },
+                        ) {
+                            Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Reset")
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Sort By",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        MediaSortOrder.entries.forEach { order ->
+                            FilterChip(
+                                selected = sortOrder == order,
+                                onClick = { sortOrder = order },
+                                label = { Text(order.label) },
+                                shape = CircleShape,
+                            )
+                        }
+                    }
+                }
+
+                if (discoveredPlatforms.isNotEmpty() && selectedCategory != FileCategory.AUDIO) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Platform Source",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            IconFilterChip(
+                                label = "All Platforms",
+                                icon = Icons.Rounded.PermMedia,
+                                selected = selectedPlatform == null,
+                                onClick = { selectedPlatform = null },
+                            )
+                            discoveredPlatforms.forEach { platform ->
+                                val count = platformCounts[platform] ?: 0
+                                IconFilterChip(
+                                    label = "${platform.displayName} (${formatCompactCount(count)})",
+                                    icon = if (platform == MediaPlatform.SCREENSHOTS) {
+                                        Icons.Rounded.PhotoCamera
+                                    } else {
+                                        Icons.Rounded.PlayCircle
+                                    },
+                                    selected = selectedPlatform == platform,
+                                    onClick = {
+                                        selectedPlatform = if (selectedPlatform == platform) null else platform
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (discoveredTags.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Creators & Tags",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            discoveredTags.forEach { tag ->
+                                FilterChip(
+                                    selected = selectedTag == tag,
+                                    onClick = { selectedTag = if (selectedTag == tag) null else tag },
+                                    label = { Text(tag, maxLines = 1) },
+                                    shape = CircleShape,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveRemovableChip(
+    label: String,
+    onRemove: () -> Unit,
+) {
+    Surface(
+        onClick = onRemove,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+            )
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "Remove $label",
+                modifier = Modifier.size(14.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MediaFastScrollRail(
+    totalItems: Int,
+    currentFirstIndex: Int,
+    labelForIndex: (Int) -> String,
+    onScrubIndex: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var railHeightPx by remember { mutableIntStateOf(1) }
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+
+    val activeFraction = if (isDragging) {
+        dragFraction
+    } else {
+        (currentFirstIndex.toFloat() / (totalItems - 1).coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+    }
+    val thumbIndex = (activeFraction * (totalItems - 1).coerceAtLeast(0)).roundToInt()
+        .coerceIn(0, (totalItems - 1).coerceAtLeast(0))
+    val thumbOffsetPx = (activeFraction * (railHeightPx - 80).coerceAtLeast(1)).roundToInt()
+
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .width(34.dp)
+            .onSizeChanged { railHeightPx = it.height.coerceAtLeast(1) }
+            .pointerInput(totalItems) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    isDragging = true
+                    fun updateAtY(y: Float) {
+                        val frac = (y / railHeightPx.toFloat()).coerceIn(0f, 1f)
+                        dragFraction = frac
+                        val idx = (frac * (totalItems - 1).coerceAtLeast(0)).roundToInt()
+                            .coerceIn(0, (totalItems - 1).coerceAtLeast(0))
+                        onScrubIndex(idx)
+                    }
+                    updateAtY(down.position.y)
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        change.consume()
+                        updateAtY(change.position.y)
+                    }
+                    isDragging = false
+                }
+            },
+        contentAlignment = Alignment.TopEnd,
+    ) {
+        // Floating Month/Year bubble while scrubbing
+        AnimatedVisibility(
+            visible = isDragging,
+            enter = fadeIn(LilyMotion.EffectsSpring) + scaleIn(LilyMotion.TactileSpring),
+            exit = fadeOut(LilyMotion.EffectsSpring) + scaleOut(LilyMotion.EffectsSpring),
+            modifier = Modifier
+                .offset(x = (-38).dp)
+                .offset { IntOffset(0, (thumbOffsetPx - 4).coerceAtLeast(0)) },
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.90f),
+                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                shadowElevation = 6.dp,
+            ) {
+                Text(
+                    text = labelForIndex(thumbIndex),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+        }
+
+        // Thumb capsule handle
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(0, thumbOffsetPx.coerceAtLeast(0)) }
+                .padding(end = 2.dp)
+                .size(width = if (isDragging) 12.dp else 6.dp, height = 38.dp)
+                .background(
+                    color = if (isDragging) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.34f)
+                    },
+                    shape = CircleShape,
+                ),
+        )
+    }
+}
+
+private fun formatCompactCount(count: Int): String = when {
+    count >= 100_000 -> "${count / 1000}k"
+    count >= 1_000 -> String.format(Locale.US, "%.1fk", count / 1000f)
+    else -> count.toString()
+}
+
+private fun formatMonthYear(ms: Long): String {
+    if (ms <= 0L) return ""
+    return SimpleDateFormat("MMM yyyy", Locale.US).format(Date(ms))
 }

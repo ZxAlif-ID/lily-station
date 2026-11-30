@@ -2,8 +2,6 @@ package com.lilystation.app.preview
 
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
-import android.media.MediaMetadataRetriever
-import android.media.MediaPlayer
 import android.os.ParcelFileDescriptor
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -13,8 +11,11 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -67,7 +68,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -75,6 +75,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -85,7 +86,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -215,10 +218,7 @@ fun FilePreviewDialog(
                     PreviewKind.IMAGE -> ImagePreviewPane(file = file, onOpenExternal = { openHandler(file) })
                     PreviewKind.AUDIO -> AudioPreviewPane(
                         file = file,
-                        onPlayInBackground = {
-                            GlobalAudioPlayer.play(context, file)
-                            onDismiss()
-                        },
+                        onMinimizeToMiniPlayer = onDismiss,
                     )
                     PreviewKind.PDF -> PdfPreviewPane(file = file, onOpenExternal = { openHandler(file) })
                     PreviewKind.TEXT -> TextPreviewPane(file = file)
@@ -399,84 +399,34 @@ private fun ImagePreviewPane(file: File, onOpenExternal: () -> Unit) {
 
 // ---------------------------------------------------------------- Audio Preview
 
-private data class AudioMeta(
-    val title: String?,
-    val artist: String?,
-    val album: String?,
-    val durationMs: Long,
-)
-
 @Composable
 private fun AudioPreviewPane(
     file: File,
-    onPlayInBackground: () -> Unit = {},
+    onMinimizeToMiniPlayer: () -> Unit = {},
 ) {
-    var mediaPlayer by remember(file) { mutableStateOf<MediaPlayer?>(null) }
-    var prepared by remember(file) { mutableStateOf(false) }
-    var isPlaying by remember(file) { mutableStateOf(false) }
-    var durationMs by remember(file) { mutableIntStateOf(0) }
-    var positionMs by remember(file) { mutableIntStateOf(0) }
-    var isSeeking by remember(file) { mutableStateOf(false) }
-    var seekDraft by remember(file) { mutableFloatStateOf(0f) }
-    var errorMsg by remember(file) { mutableStateOf<String?>(null) }
-    var meta by remember(file) { mutableStateOf<AudioMeta?>(null) }
+    val context = LocalContext.current
+    val audioState by GlobalAudioPlayer.state.collectAsState()
+    val isSameTrack = audioState.file?.absolutePath == file.absolutePath
 
-    LaunchedEffect(file) {
-        meta = withContext(Dispatchers.IO) {
-            val mmr = MediaMetadataRetriever()
-            try {
-                mmr.setDataSource(file.absolutePath)
-                AudioMeta(
-                    title = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() },
-                    artist = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)?.takeIf { it.isNotBlank() },
-                    album = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.takeIf { it.isNotBlank() },
-                    durationMs = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L,
-                )
-            } catch (_: Throwable) {
-                null
-            } finally {
-                runCatching { mmr.release() }
-            }
+    var isSeeking by remember(file.absolutePath) { mutableStateOf(false) }
+    var seekFractionDraft by remember(file.absolutePath) { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(file.absolutePath) {
+        GlobalAudioPlayer.attachOrPlay(context, file)
+    }
+
+    LaunchedEffect(file.absolutePath, audioState.isPlaying, isSameTrack) {
+        while (isActive && isSameTrack) {
+            if (!isSeeking) GlobalAudioPlayer.refreshProgress()
+            delay(if (audioState.isPlaying) 200L else 500L)
         }
     }
 
-    DisposableEffect(file) {
-        val player = MediaPlayer()
-        mediaPlayer = player
-        runCatching {
-            player.setDataSource(file.absolutePath)
-            player.setOnPreparedListener { mp ->
-                durationMs = mp.duration.coerceAtLeast(0)
-                prepared = true
-            }
-            player.setOnCompletionListener {
-                isPlaying = false
-                positionMs = durationMs
-            }
-            player.setOnErrorListener { _, what, extra ->
-                errorMsg = "Playback error ($what/$extra)"
-                isPlaying = false
-                true
-            }
-            player.prepareAsync()
-        }.onFailure {
-            errorMsg = it.message ?: "Unable to open audio stream"
-        }
-
-        onDispose {
-            mediaPlayer = null
-            runCatching { if (player.isPlaying) player.stop() }
-            runCatching { player.release() }
-        }
-    }
-
-    LaunchedEffect(isPlaying, prepared) {
-        while (isActive && isPlaying && prepared) {
-            val current = runCatching { mediaPlayer?.currentPosition ?: positionMs }.getOrDefault(positionMs)
-            if (!isSeeking) positionMs = current
-            delay(200L)
-        }
-    }
+    val isPlaying = isSameTrack && audioState.isPlaying
+    val isReady = isSameTrack && (audioState.isReady || audioState.durationMs > 0L)
+    val errorMsg = if (isSameTrack) audioState.errorMsg else null
+    val totalMs = if (isSameTrack) audioState.durationMs.coerceAtLeast(0L) else 0L
+    val currentPosMs = if (isSameTrack) audioState.positionMs.coerceAtLeast(0L) else 0L
 
     val infiniteTransition = rememberInfiniteTransition(label = "audioSpin")
     val spinAngle by infiniteTransition.animateFloat(
@@ -534,14 +484,21 @@ private fun AudioPreviewPane(
 
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = meta?.title ?: file.name,
+                        text = if (isSameTrack && audioState.title.isNotBlank()) audioState.title else file.name,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val sub = listOfNotNull(meta?.artist, meta?.album).joinToString(" · ")
+                    val sub = if (isSameTrack) {
+                        listOfNotNull(
+                            audioState.artist.takeIf { it.isNotBlank() },
+                            audioState.album.takeIf { it.isNotBlank() },
+                        ).joinToString(" · ")
+                    } else {
+                        ""
+                    }
                     if (sub.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
                         Text(
@@ -555,41 +512,52 @@ private fun AudioPreviewPane(
 
                 if (errorMsg != null) {
                     Text(
-                        text = errorMsg!!,
+                        text = errorMsg,
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 } else {
-                    val totalMs = durationMs.takeIf { it > 0 } ?: (meta?.durationMs?.toInt() ?: 0)
-                    val displayPos = if (isSeeking) seekDraft else positionMs.toFloat()
+                    val safeTotal = totalMs.coerceAtLeast(1L)
+                    val liveFraction = if (totalMs > 0L) {
+                        (currentPosMs.toFloat() / safeTotal.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    val shownFraction = if (isSeeking) seekFractionDraft else liveFraction
+                    val shownPositionMs = if (isSeeking) {
+                        (seekFractionDraft * safeTotal).toLong()
+                    } else {
+                        currentPosMs
+                    }
 
                     Column(Modifier.fillMaxWidth()) {
-                        Slider(
-                            value = displayPos.coerceIn(0f, totalMs.coerceAtLeast(1).toFloat()),
-                            onValueChange = {
+                        SlimAudioSeekBar(
+                            progressFraction = shownFraction,
+                            enabled = isReady && totalMs > 0L,
+                            onScrubStart = {
                                 isSeeking = true
-                                seekDraft = it
+                                seekFractionDraft = liveFraction
                             },
-                            onValueChangeFinished = {
-                                val target = seekDraft.roundToInt()
-                                runCatching { mediaPlayer?.seekTo(target) }
-                                positionMs = target
+                            onScrubMove = { fraction ->
+                                seekFractionDraft = fraction
+                            },
+                            onScrubFinish = {
+                                val target = (seekFractionDraft * safeTotal).toLong().coerceIn(0L, safeTotal)
+                                GlobalAudioPlayer.seekTo(target)
                                 isSeeking = false
                             },
-                            enabled = prepared && totalMs > 0,
-                            valueRange = 0f..totalMs.coerceAtLeast(1).toFloat(),
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                previewFormatDuration(displayPos.toLong()),
+                                previewFormatDuration(shownPositionMs),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontFamily = FontFamily.Monospace,
                             )
                             Text(
-                                previewFormatDuration(totalMs.toLong()),
+                                previewFormatDuration(totalMs),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontFamily = FontFamily.Monospace,
                             )
@@ -601,28 +569,15 @@ private fun AudioPreviewPane(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(
-                            enabled = prepared,
-                            onClick = {
-                                val target = (positionMs - 10_000).coerceAtLeast(0)
-                                runCatching { mediaPlayer?.seekTo(target) }
-                                positionMs = target
-                            },
+                            enabled = isReady,
+                            onClick = { GlobalAudioPlayer.seekDelta(-10_000L) },
                         ) {
                             Icon(Icons.Rounded.Replay10, contentDescription = "Rewind 10s")
                         }
 
                         FilledIconButton(
-                            enabled = prepared,
-                            onClick = {
-                                val mp = mediaPlayer ?: return@FilledIconButton
-                                if (isPlaying) {
-                                    runCatching { mp.pause() }
-                                    isPlaying = false
-                                } else {
-                                    runCatching { mp.start() }
-                                    isPlaying = true
-                                }
-                            },
+                            enabled = isSameTrack,
+                            onClick = { GlobalAudioPlayer.togglePlayPause() },
                             modifier = Modifier.size(60.dp),
                         ) {
                             Icon(
@@ -633,30 +588,94 @@ private fun AudioPreviewPane(
                         }
 
                         IconButton(
-                            enabled = prepared,
-                            onClick = {
-                                val target = (positionMs + 10_000).coerceAtMost(totalMs.coerceAtLeast(0))
-                                runCatching { mediaPlayer?.seekTo(target) }
-                                positionMs = target
-                            },
+                            enabled = isReady,
+                            onClick = { GlobalAudioPlayer.seekDelta(10_000L) },
                         ) {
                             Icon(Icons.Rounded.Forward10, contentDescription = "Forward 10s")
                         }
                     }
 
                     FilledTonalButton(
-                        onClick = {
-                            runCatching { mediaPlayer?.stop() }
-                            onPlayInBackground()
-                        },
+                        onClick = onMinimizeToMiniPlayer,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Icon(Icons.Rounded.MusicNote, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Play in Mini Player")
+                        Text("Minimize to Mini Player")
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SlimAudioSeekBar(
+    progressFraction: Float,
+    enabled: Boolean,
+    onScrubStart: () -> Unit,
+    onScrubMove: (Float) -> Unit,
+    onScrubFinish: () -> Unit,
+) {
+    val activeColor = MaterialTheme.colorScheme.primary
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(28.dp)
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    val widthPx = size.width.toFloat().coerceAtLeast(1f)
+                    onScrubStart()
+                    onScrubMove((down.position.x / widthPx).coerceIn(0f, 1f))
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val active = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                        if (active == null || !active.pressed) break
+                        active.consume()
+                        onScrubMove((active.position.x / widthPx).coerceIn(0f, 1f))
+                    }
+                    onScrubFinish()
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(20.dp),
+        ) {
+            val trackHeight = 4.dp.toPx()
+            val radius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
+            val centerY = size.height / 2f
+            val topY = centerY - trackHeight / 2f
+            val clamped = progressFraction.coerceIn(0f, 1f)
+
+            drawRoundRect(
+                color = trackColor,
+                topLeft = Offset(0f, topY),
+                size = Size(size.width, trackHeight),
+                cornerRadius = radius,
+            )
+            val fillWidth = (size.width * clamped).coerceAtLeast(0f)
+            if (fillWidth > 0f) {
+                drawRoundRect(
+                    color = activeColor,
+                    topLeft = Offset(0f, topY),
+                    size = Size(fillWidth, trackHeight),
+                    cornerRadius = radius,
+                )
+            }
+            val thumbRadius = 7.dp.toPx()
+            val thumbX = (size.width * clamped).coerceIn(thumbRadius, (size.width - thumbRadius).coerceAtLeast(thumbRadius))
+            drawCircle(
+                color = activeColor,
+                radius = thumbRadius,
+                center = Offset(thumbX, centerY),
+            )
         }
     }
 }

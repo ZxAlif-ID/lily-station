@@ -75,6 +75,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lilystation.app.engine.BrowserEntry
 import com.lilystation.app.engine.FileOpsEngine
@@ -119,6 +120,7 @@ fun FilesExplorerScreen(
     onSetClipboard: (FileClipboardState?) -> Unit,
     onPasteHere: (FileClipboardState, File) -> Unit,
     onShowMessage: (String) -> Unit,
+    bottomBarPadding: Dp = 0.dp,
 ) {
     val context = LocalContext.current
     var sortOrder by remember { mutableStateOf(FileSortOrder.NAME_ASC) }
@@ -569,7 +571,7 @@ fun FilesExplorerScreen(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 88.dp),
+                contentPadding = PaddingValues(bottom = 84.dp + bottomBarPadding),
             ) {
                 items(
                     items = entries,
@@ -614,7 +616,7 @@ fun FilesExplorerScreen(
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
-                contentPadding = PaddingValues(bottom = 88.dp),
+                contentPadding = PaddingValues(bottom = 84.dp + bottomBarPadding),
             ) {
                 items(
                     items = entries,

@@ -33,6 +33,12 @@ import java.util.Locale
 import kotlin.coroutines.coroutineContext
 
 @Immutable
+data class CapturedFrameResult(
+    val file: File,
+    val previewBitmap: ImageBitmap,
+)
+
+@Immutable
 data class DecodedGalleryImage(
     val bitmap: ImageBitmap,
     val sourceWidth: Int,
@@ -59,6 +65,10 @@ object GalleryProEngine {
     }
 
     fun peek(file: File): DecodedGalleryImage? = imageCache.get(cacheKey(file))
+
+    fun clearCache() {
+        imageCache.evictAll()
+    }
 
     suspend fun prefetch(file: File, maxPx: Int = 2048) {
         val ext = file.extension.lowercase(Locale.ROOT)
@@ -215,6 +225,13 @@ object GalleryProEngine {
         }
 
     suspend fun captureVideoFrame(context: Context, videoFile: File, positionMs: Long): Result<File> =
+        captureVideoFrameWithPreview(context, videoFile, positionMs).map { it.file }
+
+    suspend fun captureVideoFrameWithPreview(
+        context: Context,
+        videoFile: File,
+        positionMs: Long,
+    ): Result<CapturedFrameResult> =
         withContext(Dispatchers.IO) {
             runCatching {
                 require(videoFile.isFile) { "Video file not found" }
@@ -237,6 +254,12 @@ object GalleryProEngine {
                     idx++
                 }
 
+                val longest = maxOf(frame.width, frame.height).coerceAtLeast(1)
+                val previewScale = (360f / longest.toFloat()).coerceAtMost(1f)
+                val previewW = (frame.width * previewScale).toInt().coerceAtLeast(1)
+                val previewH = (frame.height * previewScale).toInt().coerceAtLeast(1)
+                val thumbBmp = Bitmap.createScaledBitmap(frame, previewW, previewH, true)
+
                 try {
                     FileOutputStream(outFile).use { fos ->
                         frame.compress(Bitmap.CompressFormat.PNG, 100, fos)
@@ -250,7 +273,10 @@ object GalleryProEngine {
                     arrayOf("image/png"),
                     null,
                 )
-                outFile
+                CapturedFrameResult(
+                    file = outFile,
+                    previewBitmap = thumbBmp.asImageBitmap(),
+                )
             }
         }
 
@@ -423,4 +449,37 @@ object GalleryProEngine {
     }
 
     private fun cacheKey(file: File): String = file.absolutePath
+}
+
+/**
+ * Lightweight resume-position store for videos >= 2 minutes so users can resume long clips seamlessly.
+ */
+object VideoResumeStore {
+    private const val PREF_NAME = "lily_video_resume"
+    private const val MIN_VIDEO_DURATION_MS = 120_000L
+    private const val MAX_ENTRIES = 60
+
+    fun save(context: Context, path: String, positionMs: Long, durationMs: Long) {
+        if (durationMs < MIN_VIDEO_DURATION_MS) return
+        val prefs = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+        if (positionMs < 5_000L || positionMs > durationMs - 6_000L) {
+            editor.remove(path).apply()
+            return
+        }
+        val all = prefs.all
+        if (all.size >= MAX_ENTRIES && !all.containsKey(path)) {
+            val oldest = all.entries.minByOrNull {
+                (it.value as? String)?.substringAfter('|')?.toLongOrNull() ?: 0L
+            }?.key
+            if (oldest != null) editor.remove(oldest)
+        }
+        editor.putString(path, "$positionMs|${System.currentTimeMillis()}").apply()
+    }
+
+    fun load(context: Context, path: String): Long {
+        val prefs = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(path, null) ?: return 0L
+        return raw.substringBefore('|').toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+    }
 }

@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
@@ -74,6 +75,7 @@ fun VaultScreen(
     onPreviewFile: (File) -> Unit,
     onShowDetails: (File) -> Unit,
     onShowMessage: (String) -> Unit,
+    bottomBarPadding: Dp = 0.dp,
 ) {
     val context = LocalContext.current
     val prefs = remember(context) {
@@ -145,7 +147,7 @@ fun VaultScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + bottomBarPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (!hasStorageAccess) {

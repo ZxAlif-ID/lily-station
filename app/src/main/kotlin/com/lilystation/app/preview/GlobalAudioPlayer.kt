@@ -28,12 +28,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import com.lilystation.app.util.LilyDiagnostics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -51,14 +55,17 @@ data class GlobalAudioState(
     val file: File? = null,
     val title: String = "",
     val artist: String = "",
+    val album: String = "",
     val isPlaying: Boolean = false,
+    val isReady: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
+    val errorMsg: String? = null,
 )
 
 /**
- * App-scoped persistent mini audio player powered by Media3 [ExoPlayer]
- * so audio continues smoothly while browsing folders, tabs, or gallery items.
+ * App-scoped persistent audio player powered by Media3 [ExoPlayer] (single source of truth)
+ * so audio continues smoothly across mini bar, full player, tabs, or gallery views without desync.
  */
 object GlobalAudioPlayer {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -67,19 +74,37 @@ object GlobalAudioPlayer {
 
     private var player: ExoPlayer? = null
 
+    /**
+     * Attaches to an already-loaded track if [file] matches, preserving live playback & position;
+     * otherwise loads and starts [file].
+     */
+    fun attachOrPlay(context: Context, file: File) {
+        if (!file.isFile) return
+        val current = _state.value.file
+        if (current?.absolutePath == file.absolutePath && player != null && _state.value.errorMsg == null) {
+            refreshProgress()
+            return
+        }
+        play(context, file)
+    }
+
     fun play(context: Context, file: File) {
         if (!file.isFile) return
         val appCtx = context.applicationContext
         val p = ensurePlayer(appCtx)
         val resolvedUri = ThumbnailCache.uriForPath(file.absolutePath) ?: Uri.fromFile(file)
+        LilyDiagnostics.log("Audio", "Play ${file.name}")
         _state.update {
             GlobalAudioState(
                 file = file,
                 title = file.nameWithoutExtension,
                 artist = "",
+                album = "",
                 isPlaying = true,
+                isReady = false,
                 positionMs = 0L,
                 durationMs = 0L,
+                errorMsg = null,
             )
         }
         p.setMediaItem(MediaItem.fromUri(resolvedUri))
@@ -91,8 +116,10 @@ object GlobalAudioPlayer {
             if (_state.value.file?.absolutePath == file.absolutePath && meta != null) {
                 _state.update { cur ->
                     cur.copy(
-                        title = meta.first ?: cur.title,
-                        artist = meta.second.orEmpty(),
+                        title = meta.title ?: cur.title,
+                        artist = meta.artist.orEmpty(),
+                        album = meta.album.orEmpty(),
+                        durationMs = if (cur.durationMs > 0L) cur.durationMs else meta.durationMs,
                     )
                 }
             }
@@ -107,11 +134,26 @@ object GlobalAudioPlayer {
             if (p.playbackState == Player.STATE_ENDED) p.seekTo(0L)
             p.play()
         }
+        refreshProgress()
+    }
+
+    fun pause() {
+        val p = player ?: return
+        if (p.isPlaying) {
+            p.pause()
+            refreshProgress()
+        }
+    }
+
+    fun seekDelta(deltaMs: Long) {
+        val p = player ?: return
+        val cur = p.currentPosition.coerceAtLeast(0L)
+        seekTo(cur + deltaMs)
     }
 
     fun seekTo(positionMs: Long) {
         val p = player ?: return
-        val maxDur = p.duration.coerceAtLeast(0L)
+        val maxDur = p.duration.coerceAtLeast(_state.value.durationMs).coerceAtLeast(0L)
         val clamped = positionMs.coerceIn(0L, maxDur.coerceAtLeast(0L))
         p.seekTo(clamped)
         _state.update { it.copy(positionMs = clamped) }
@@ -121,10 +163,15 @@ object GlobalAudioPlayer {
         val p = player ?: return
         if (_state.value.file == null) return
         _state.update { cur ->
+            val dur = p.duration.coerceAtLeast(cur.durationMs)
+            val pos = p.currentPosition.coerceAtLeast(0L).let {
+                if (dur > 0L) it.coerceAtMost(dur) else it
+            }
             cur.copy(
-                positionMs = p.currentPosition.coerceAtLeast(0L),
-                durationMs = p.duration.coerceAtLeast(cur.durationMs),
+                positionMs = pos,
+                durationMs = dur,
                 isPlaying = p.isPlaying,
+                isReady = cur.isReady || p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_ENDED,
             )
         }
     }
@@ -140,29 +187,57 @@ object GlobalAudioPlayer {
 
     private fun ensurePlayer(appContext: Context): ExoPlayer {
         player?.let { return it }
-        return ExoPlayer.Builder(appContext).build().apply {
-            addListener(object : Player.Listener {
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    _state.update { it.copy(isPlaying = isPlaying) }
-                }
+        return ExoPlayer.Builder(appContext)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+            .apply {
+                addListener(object : Player.Listener {
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        _state.update { it.copy(isPlaying = isPlaying) }
+                    }
 
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_READY) {
-                        _state.update {
-                            it.copy(durationMs = duration.coerceAtLeast(it.durationMs))
-                        }
-                    } else if (playbackState == Player.STATE_ENDED) {
-                        _state.update {
-                            it.copy(isPlaying = false, positionMs = duration.coerceAtLeast(0L))
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (playbackState == Player.STATE_READY) {
+                            _state.update {
+                                it.copy(
+                                    isReady = true,
+                                    durationMs = duration.coerceAtLeast(it.durationMs),
+                                    errorMsg = null,
+                                )
+                            }
+                        } else if (playbackState == Player.STATE_ENDED) {
+                            _state.update {
+                                it.copy(
+                                    isReady = true,
+                                    isPlaying = false,
+                                    positionMs = duration.coerceAtLeast(it.durationMs),
+                                )
+                            }
                         }
                     }
-                }
-            })
-            player = this
-        }
+
+                    override fun onPlayerError(error: PlaybackException) {
+                        LilyDiagnostics.log("AudioError", "${error.errorCodeName}: ${error.message}")
+                        _state.update {
+                            it.copy(
+                                isPlaying = false,
+                                errorMsg = error.localizedMessage ?: "Unable to play audio stream",
+                            )
+                        }
+                    }
+                })
+                player = this
+            }
     }
 
-    private fun readAudioMeta(file: File): Pair<String?, String?>? {
+    private data class AudioTrackMeta(
+        val title: String?,
+        val artist: String?,
+        val album: String?,
+        val durationMs: Long,
+    )
+
+    private fun readAudioMeta(file: File): AudioTrackMeta? {
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(file.absolutePath)
@@ -170,7 +245,11 @@ object GlobalAudioPlayer {
                 ?.takeIf { it.isNotBlank() }
             val artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
                 ?.takeIf { it.isNotBlank() }
-            title to artist
+            val album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                ?.takeIf { it.isNotBlank() }
+            val dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+            AudioTrackMeta(title = title, artist = artist, album = album, durationMs = dur)
         } catch (_: Throwable) {
             null
         } finally {
@@ -197,10 +276,18 @@ fun PersistentMiniAudioBar(
     Surface(
         onClick = onOpenFull,
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f),
         tonalElevation = 4.dp,
-        shadowElevation = 4.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        shadowElevation = 6.dp,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.36f),
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f),
+                ),
+            ),
+        ),
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp),

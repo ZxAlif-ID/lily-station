@@ -65,6 +65,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lilystation.app.R
 import com.lilystation.app.preview.ThumbnailCache
@@ -97,6 +98,7 @@ fun HomeScreen(
     onNavigateVault: () -> Unit,
     onPreviewFile: (File) -> Unit,
     onShowDetails: (File) -> Unit,
+    bottomBarPadding: Dp = 0.dp,
 ) {
     var apkSheetOpen by remember { mutableStateOf(false) }
 
@@ -152,7 +154,7 @@ fun HomeScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + bottomBarPadding),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (showHomeBanner) {

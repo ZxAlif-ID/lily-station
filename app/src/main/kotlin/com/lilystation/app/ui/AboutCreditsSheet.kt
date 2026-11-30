@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -48,6 +49,7 @@ import com.lilystation.core.designsystem.component.ExpressiveSettingsGroup
 @Composable
 fun AboutCreditsSheet(
     onDismiss: () -> Unit,
+    onDumpLogs: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -55,7 +57,7 @@ fun AboutCreditsSheet(
         runCatching {
             @Suppress("DEPRECATION")
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: "0.4.0-alpha.1"
+        }.getOrNull() ?: "0.4.0-alpha.3"
     }
 
     ModalBottomSheet(
@@ -175,6 +177,20 @@ fun AboutCreditsSheet(
                     },
                 ),
             )
+
+            if (onDumpLogs != null) {
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onDumpLogs()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Dump Diagnostic Log (/sdcard/Lily/)")
+                }
+            }
 
             OutlinedButton(
                 onClick = {

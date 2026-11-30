@@ -22,6 +22,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +38,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.CreateNewFolder
@@ -112,6 +114,7 @@ import com.lilystation.app.preview.MediaGalleryViewer
 import com.lilystation.app.preview.PersistentMiniAudioBar
 import com.lilystation.app.preview.ThumbnailCache
 import com.lilystation.app.util.AndroidFileIntents
+import com.lilystation.app.util.LilyDiagnostics
 import com.lilystation.core.designsystem.component.FloatingNavItem
 import com.lilystation.core.designsystem.component.FloatingPillNavBar
 import com.lilystation.core.designsystem.component.IconFilterChip
@@ -524,7 +527,24 @@ fun LilyStationApp(
                                 onClick = {
                                     overflowMenuExpanded = false
                                     ThumbnailCache.clear()
+                                    GalleryProEngine.clearCache()
                                     showMessage("Thumbnail cache cleared")
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Dump Diagnostic Log (/sdcard/Lily/)") },
+                                leadingIcon = { Icon(Icons.Rounded.BugReport, contentDescription = null) },
+                                onClick = {
+                                    overflowMenuExpanded = false
+                                    scope.launch {
+                                        LilyDiagnostics.dumpDiagnosticLog(context)
+                                            .onSuccess { logFile ->
+                                                showMessage("Log saved: ${logFile.absolutePath}")
+                                            }
+                                            .onFailure { err ->
+                                                showMessage("Log dump failed: ${err.message}")
+                                            }
+                                    }
                                 },
                             )
                             DropdownMenuItem(
@@ -621,11 +641,12 @@ fun LilyStationApp(
             }
         },
     ) { innerPadding ->
+        val bottomDockPadding = innerPadding.calculateBottomPadding()
         AnimatedContent(
             targetState = activeTab,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(top = innerPadding.calculateTopPadding()),
             transitionSpec = {
                 val forward = targetState.ordinal >= initialState.ordinal
                 (slideInHorizontally(LilyMotion.SpatialIntOffsetSpring) { fullW ->
@@ -637,130 +658,141 @@ fun LilyStationApp(
             },
             label = "tabTransition",
         ) { tab ->
-            when (tab) {
-                LilyTab.HOME -> HomeScreen(
-                    hasStorageAccess = hasStorageAccess,
-                    isScanning = isScanning,
-                    scanProgressCount = scanProgress.count,
-                    scanFolderLabel = scanProgress.folderLabel,
-                    scanResult = scanResult,
-                    deviceStats = deviceStats,
-                    showHomeBanner = personalization.showHomeBanner,
-                    customBannerPath = personalization.customBannerPath,
-                    onOpenAppearance = { showAppearanceScreen = true },
-                    onRequestPermission = requestStoragePermission,
-                    onNavigateFiles = { folderPath ->
-                        val target = folderPath?.let { File(it) }
-                        if (target != null && target.exists() && target.isDirectory) {
-                            explorerDir = target
-                        }
-                        explorerSelectedPaths = emptySet()
-                        activeTab = LilyTab.FILES
-                    },
-                    onNavigateMedia = { category ->
-                        mediaSelectedCategory = category
-                        activeTab = LilyTab.MEDIA
-                    },
-                    onNavigateBackup = { targetSection ->
-                        backupFocusSection = targetSection
-                        activeTab = LilyTab.BACKUP
-                    },
-                    onNavigateVault = { activeTab = LilyTab.VAULT },
-                    onPreviewFile = openSinglePreview,
-                    onShowDetails = { detailsFile = it },
-                )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surface),
+            ) {
+                when (tab) {
+                    LilyTab.HOME -> HomeScreen(
+                        hasStorageAccess = hasStorageAccess,
+                        isScanning = isScanning,
+                        scanProgressCount = scanProgress.count,
+                        scanFolderLabel = scanProgress.folderLabel,
+                        scanResult = scanResult,
+                        deviceStats = deviceStats,
+                        showHomeBanner = personalization.showHomeBanner,
+                        customBannerPath = personalization.customBannerPath,
+                        onOpenAppearance = { showAppearanceScreen = true },
+                        onRequestPermission = requestStoragePermission,
+                        onNavigateFiles = { folderPath ->
+                            val target = folderPath?.let { File(it) }
+                            if (target != null && target.exists() && target.isDirectory) {
+                                explorerDir = target
+                            }
+                            explorerSelectedPaths = emptySet()
+                            activeTab = LilyTab.FILES
+                        },
+                        onNavigateMedia = { category ->
+                            mediaSelectedCategory = category
+                            activeTab = LilyTab.MEDIA
+                        },
+                        onNavigateBackup = { targetSection ->
+                            backupFocusSection = targetSection
+                            activeTab = LilyTab.BACKUP
+                        },
+                        onNavigateVault = { activeTab = LilyTab.VAULT },
+                        onPreviewFile = openSinglePreview,
+                        onShowDetails = { detailsFile = it },
+                        bottomBarPadding = bottomDockPadding,
+                    )
 
-                LilyTab.FILES -> FilesExplorerScreen(
-                    hasStorageAccess = hasStorageAccess,
-                    currentDir = explorerDir,
-                    rootDir = storageRoot,
-                    fsRevision = fsRevision,
-                    searchVisible = explorerSearchVisible,
-                    clipboard = explorerClipboard,
-                    selectedPaths = explorerSelectedPaths,
-                    onSelectedPathsChange = { explorerSelectedPaths = it },
-                    onNavigateDir = { explorerDir = it },
-                    onRequestPermission = requestStoragePermission,
-                    onPreviewFile = openSinglePreview,
-                    onOpenGallery = { items, index -> galleryState = items to index },
-                    onShowDetails = { detailsFile = it },
-                    onRequestRename = { renameTargetFile = it },
-                    onRequestCompress = { sources, dest ->
-                        compressRequest = CompressRequest(sources, dest)
-                    },
-                    onRequestExtract = { archive, dest ->
-                        extractRequest = ExtractRequest(archive, dest)
-                    },
-                    onRequestDelete = { deleteTargetFiles = it },
-                    onSetClipboard = { explorerClipboard = it },
-                    onPasteHere = { clip, dest ->
-                        scope.launch {
-                            val result = withContext(Dispatchers.IO) {
-                                if (clip.isMove) {
-                                    FileOpsEngine.moveTo(clip.files, dest, overwrite = false)
-                                } else {
-                                    FileOpsEngine.copyTo(clip.files, dest, overwrite = false)
+                    LilyTab.FILES -> FilesExplorerScreen(
+                        hasStorageAccess = hasStorageAccess,
+                        currentDir = explorerDir,
+                        rootDir = storageRoot,
+                        fsRevision = fsRevision,
+                        searchVisible = explorerSearchVisible,
+                        clipboard = explorerClipboard,
+                        selectedPaths = explorerSelectedPaths,
+                        onSelectedPathsChange = { explorerSelectedPaths = it },
+                        onNavigateDir = { explorerDir = it },
+                        onRequestPermission = requestStoragePermission,
+                        onPreviewFile = openSinglePreview,
+                        onOpenGallery = { items, index -> galleryState = items to index },
+                        onShowDetails = { detailsFile = it },
+                        onRequestRename = { renameTargetFile = it },
+                        onRequestCompress = { sources, dest ->
+                            compressRequest = CompressRequest(sources, dest)
+                        },
+                        onRequestExtract = { archive, dest ->
+                            extractRequest = ExtractRequest(archive, dest)
+                        },
+                        onRequestDelete = { deleteTargetFiles = it },
+                        onSetClipboard = { explorerClipboard = it },
+                        onPasteHere = { clip, dest ->
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) {
+                                    if (clip.isMove) {
+                                        FileOpsEngine.moveTo(clip.files, dest, overwrite = false)
+                                    } else {
+                                        FileOpsEngine.copyTo(clip.files, dest, overwrite = false)
+                                    }
+                                }
+                                result.onSuccess { count ->
+                                    explorerClipboard = null
+                                    refreshAfterFsMutation()
+                                    showMessage(
+                                        if (clip.isMove) "Moved $count item(s)" else "Copied $count item(s)",
+                                    )
+                                }.onFailure { err ->
+                                    showMessage("Operation failed: ${err.message}")
                                 }
                             }
-                            result.onSuccess { count ->
-                                explorerClipboard = null
-                                refreshAfterFsMutation()
-                                showMessage(
-                                    if (clip.isMove) "Moved $count item(s)" else "Copied $count item(s)",
-                                )
-                            }.onFailure { err ->
-                                showMessage("Operation failed: ${err.message}")
-                            }
-                        }
-                    },
-                    onShowMessage = showMessage,
-                )
+                        },
+                        onShowMessage = showMessage,
+                        bottomBarPadding = bottomDockPadding,
+                    )
 
-                LilyTab.MEDIA -> MediaScreen(
-                    hasStorageAccess = hasStorageAccess,
-                    mediaStoreItems = mediaStoreItems,
-                    scanResult = scanResult,
-                    selectedCategory = mediaSelectedCategory,
-                    onSelectCategory = { mediaSelectedCategory = it },
-                    onRequestPermission = requestStoragePermission,
-                    onPreviewFile = openSinglePreview,
-                    onOpenGallery = { items, index -> galleryState = items to index },
-                    onShowDetails = { detailsFile = it },
-                )
+                    LilyTab.MEDIA -> MediaScreen(
+                        hasStorageAccess = hasStorageAccess,
+                        mediaStoreItems = mediaStoreItems,
+                        scanResult = scanResult,
+                        selectedCategory = mediaSelectedCategory,
+                        onSelectCategory = { mediaSelectedCategory = it },
+                        onRequestPermission = requestStoragePermission,
+                        onPreviewFile = openSinglePreview,
+                        onOpenGallery = { items, index -> galleryState = items to index },
+                        onShowDetails = { detailsFile = it },
+                        bottomBarPadding = bottomDockPadding,
+                    )
 
-                LilyTab.BACKUP -> BackupArchiveScreen(
-                    hasStorageAccess = hasStorageAccess,
-                    isScanning = isScanning,
-                    scanProgressCount = scanProgress.count,
-                    scanFolderLabel = scanProgress.folderLabel,
-                    scanResult = scanResult,
-                    scanConfig = scanConfig,
-                    focusSection = backupFocusSection,
-                    onClearFocusSection = { backupFocusSection = BackupSectionTarget.OVERVIEW },
-                    onUpdateConfig = { scanConfig = it },
-                    onRequestPermission = requestStoragePermission,
-                    onPreviewFile = openSinglePreview,
-                    onShowDetails = { detailsFile = it },
-                    onRequestCompress = { sources, dest, format ->
-                        compressRequest = CompressRequest(sources, dest, format)
-                    },
-                    onRequestExtract = { archive, dest ->
-                        extractRequest = ExtractRequest(archive, dest)
-                    },
-                    onFilesystemChanged = refreshAfterFsMutation,
-                    onShowMessage = showMessage,
-                )
+                    LilyTab.BACKUP -> BackupArchiveScreen(
+                        hasStorageAccess = hasStorageAccess,
+                        isScanning = isScanning,
+                        scanProgressCount = scanProgress.count,
+                        scanFolderLabel = scanProgress.folderLabel,
+                        scanResult = scanResult,
+                        scanConfig = scanConfig,
+                        focusSection = backupFocusSection,
+                        onClearFocusSection = { backupFocusSection = BackupSectionTarget.OVERVIEW },
+                        onUpdateConfig = { scanConfig = it },
+                        onRequestPermission = requestStoragePermission,
+                        onPreviewFile = openSinglePreview,
+                        onShowDetails = { detailsFile = it },
+                        onRequestCompress = { sources, dest, format ->
+                            compressRequest = CompressRequest(sources, dest, format)
+                        },
+                        onRequestExtract = { archive, dest ->
+                            extractRequest = ExtractRequest(archive, dest)
+                        },
+                        onFilesystemChanged = refreshAfterFsMutation,
+                        onShowMessage = showMessage,
+                        bottomBarPadding = bottomDockPadding,
+                    )
 
-                LilyTab.VAULT -> VaultScreen(
-                    hasStorageAccess = hasStorageAccess,
-                    scanResult = scanResult,
-                    isVaultUnlocked = isVaultUnlocked,
-                    onSetVaultUnlocked = { isVaultUnlocked = it },
-                    onRequestPermission = requestStoragePermission,
-                    onPreviewFile = openSinglePreview,
-                    onShowDetails = { detailsFile = it },
-                    onShowMessage = showMessage,
-                )
+                    LilyTab.VAULT -> VaultScreen(
+                        hasStorageAccess = hasStorageAccess,
+                        scanResult = scanResult,
+                        isVaultUnlocked = isVaultUnlocked,
+                        onSetVaultUnlocked = { isVaultUnlocked = it },
+                        onRequestPermission = requestStoragePermission,
+                        onPreviewFile = openSinglePreview,
+                        onShowDetails = { detailsFile = it },
+                        onShowMessage = showMessage,
+                        bottomBarPadding = bottomDockPadding,
+                    )
+                }
             }
         }
     }
@@ -802,6 +834,9 @@ fun LilyStationApp(
                                 showMessage("Frame capture failed: ${err.message}")
                             }
                     }
+                },
+                onVideoFrameSaved = {
+                    refreshAfterFsMutation()
                 },
                 onRequestVideoTrim = { file, durationMs ->
                     videoTrimRequest = VideoTrimRequest(file, durationMs)
@@ -845,6 +880,17 @@ fun LilyStationApp(
     if (showAboutSheet) {
         AboutCreditsSheet(
             onDismiss = { showAboutSheet = false },
+            onDumpLogs = {
+                scope.launch {
+                    LilyDiagnostics.dumpDiagnosticLog(context)
+                        .onSuccess { logFile ->
+                            showMessage("Log saved: ${logFile.absolutePath}")
+                        }
+                        .onFailure { err ->
+                            showMessage("Log dump failed: ${err.message}")
+                        }
+                }
+            },
         )
     }
 

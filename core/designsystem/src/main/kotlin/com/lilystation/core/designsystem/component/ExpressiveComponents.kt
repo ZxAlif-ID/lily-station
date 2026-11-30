@@ -2,9 +2,8 @@ package com.lilystation.core.designsystem.component
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -15,17 +14,22 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,20 +48,36 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.lilystation.core.designsystem.theme.LilyMotion
 import com.lilystation.core.designsystem.theme.NavLabelMode
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Connected grouped settings section inspired by Material 3 Expressive / AZenith:
@@ -237,8 +257,9 @@ data class FloatingNavItem(
 )
 
 /**
- * Floating pill bottom navigation bar with accent-tinted container, animated active pill,
- * and configurable scale / label mode.
+ * Translucent Liquid / Wrapping Glass bottom navigation dock (ColorOS 17 / iOS style):
+ * renders a single continuous sliding glass capsule that stretches fluidly between tabs
+ * via spring physics and supports interactive finger dragging across slots.
  */
 @Composable
 fun FloatingPillNavBar(
@@ -249,13 +270,41 @@ fun FloatingPillNavBar(
     navLabelMode: NavLabelMode,
     modifier: Modifier = Modifier,
 ) {
+    if (items.isEmpty()) return
     val clampedScale = navScale.coerceIn(0.78f, 1.05f)
     val baseHeight = 64.dp * clampedScale
-    val tintedSurface = lerp(
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val glassBase = lerp(
         MaterialTheme.colorScheme.surfaceContainerHigh,
         MaterialTheme.colorScheme.primary,
-        0.06f,
-    ).copy(alpha = 0.95f)
+        0.07f,
+    ).copy(alpha = if (isDark) 0.70f else 0.78f)
+    val outerRimBrush = Brush.verticalGradient(
+        listOf(
+            Color.White.copy(alpha = if (isDark) 0.34f else 0.72f),
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
+        ),
+    )
+    val glassSheenBrush = Brush.verticalGradient(
+        listOf(
+            Color.White.copy(alpha = if (isDark) 0.14f else 0.44f),
+            Color.Transparent,
+        ),
+    )
+
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val posAnim = remember { Animatable(selectedIndex.toFloat()) }
+    var isDragging by remember { mutableStateOf(false) }
+
+    LaunchedEffect(selectedIndex, isDragging) {
+        if (!isDragging) {
+            posAnim.animateTo(
+                targetValue = selectedIndex.toFloat().coerceIn(0f, items.lastIndex.toFloat()),
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 390f),
+            )
+        }
+    }
 
     Box(
         modifier = modifier
@@ -266,86 +315,153 @@ fun FloatingPillNavBar(
     ) {
         Surface(
             shape = CircleShape,
-            color = tintedSurface,
-            tonalElevation = 4.dp,
-            shadowElevation = 6.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            color = glassBase,
+            tonalElevation = 0.dp,
+            shadowElevation = 10.dp,
+            border = BorderStroke(1.dp, outerRimBrush),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(baseHeight),
         ) {
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 6.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                    .background(glassSheenBrush),
             ) {
-                items.forEachIndexed { index, item ->
-                    val selected = index == selectedIndex
-                    val showLabel = when (navLabelMode) {
-                        NavLabelMode.ALWAYS -> true
-                        NavLabelMode.SELECTED_ONLY -> selected
-                        NavLabelMode.NEVER -> false
-                    }
-                    val pillColor by animateColorAsState(
-                        targetValue = if (selected) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            Color.Transparent
-                        },
-                        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 700f),
-                        label = "navPillColor",
-                    )
-                    val contentColor by animateColorAsState(
-                        targetValue = if (selected) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 700f),
-                        label = "navContentColor",
-                    )
-                    val iconScale by animateFloatAsState(
-                        targetValue = if (selected) 1.08f else 1.0f,
-                        animationSpec = LilyMotion.TactileSpring,
-                        label = "navIconScale",
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 6.dp, vertical = 5.dp),
+                ) {
+                    val slotCount = items.size.coerceAtLeast(1)
+                    val totalWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+                    val slotWidthPx = totalWidthPx / slotCount.toFloat()
+
+                    val currentPos = posAnim.value.coerceIn(0f, items.lastIndex.toFloat())
+                    val distFromWhole = min(
+                        abs(currentPos - floor(currentPos)),
+                        abs(ceil(currentPos) - currentPos),
+                    ) * 2f
+                    val stretchFraction = (
+                        distFromWhole * 0.24f + if (isDragging) 0.14f else 0f
+                    ).coerceIn(0f, 0.34f)
+                    val capsuleWidthPx = (slotWidthPx * (1f + stretchFraction)).coerceAtMost(totalWidthPx)
+                    val rawOffsetPx = currentPos * slotWidthPx - (capsuleWidthPx - slotWidthPx) * 0.5f
+                    val clampedOffsetPx = rawOffsetPx.coerceIn(0f, (totalWidthPx - capsuleWidthPx).coerceAtLeast(0f))
+                    val capsuleWidthDp = with(density) { capsuleWidthPx.toDp() }
+                    val capsuleTint = lerp(
+                        MaterialTheme.colorScheme.secondaryContainer,
+                        MaterialTheme.colorScheme.primary,
+                        0.15f,
+                    ).copy(alpha = if (isDark) 0.68f else 0.84f)
+                    val capsuleBorderBrush = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = if (isDark) 0.42f else 0.82f),
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                        ),
                     )
 
-                    val interactionSource = remember { MutableInteractionSource() }
+                    // Single continuous liquid-glass capsule bridging A <-> B smoothly
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxSize()
+                            .offset { IntOffset(clampedOffsetPx.roundToInt(), 0) }
+                            .width(capsuleWidthDp)
+                            .fillMaxHeight()
+                            .graphicsLayer {
+                                scaleY = 1f - stretchFraction * 0.18f
+                            }
                             .clip(CircleShape)
-                            .background(pillColor)
-                            .clickable(
-                                interactionSource = interactionSource,
-                                indication = null,
-                                onClick = { onSelect(index) },
+                            .background(capsuleTint)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = if (isDark) 0.16f else 0.46f),
+                                        Color.Transparent,
+                                    ),
+                                ),
                             )
-                            .padding(horizontal = 4.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(
-                                imageVector = item.icon,
-                                contentDescription = item.label,
-                                tint = contentColor,
-                                modifier = Modifier.size((21.dp * clampedScale * iconScale).coerceIn(17.dp, 25.dp)),
-                            )
-                            if (showLabel) {
-                                Text(
-                                    text = item.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = contentColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                            .border(1.dp, capsuleBorderBrush, CircleShape),
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(items.size, totalWidthPx) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = {
+                                        isDragging = true
+                                        scope.launch { posAnim.stop() }
+                                    },
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        val deltaSlots = dragAmount / slotWidthPx
+                                        val nextPos = (posAnim.value + deltaSlots).coerceIn(0f, items.lastIndex.toFloat())
+                                        scope.launch { posAnim.snapTo(nextPos) }
+                                    },
+                                    onDragEnd = {
+                                        val targetIdx = posAnim.value.roundToInt().coerceIn(0, items.lastIndex)
+                                        isDragging = false
+                                        onSelect(targetIdx)
+                                    },
+                                    onDragCancel = {
+                                        val targetIdx = posAnim.value.roundToInt().coerceIn(0, items.lastIndex)
+                                        isDragging = false
+                                        onSelect(targetIdx)
+                                    },
                                 )
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        items.forEachIndexed { index, item ->
+                            val selected = index == selectedIndex
+                            val proximity = (1f - abs(currentPos - index)).coerceIn(0f, 1f)
+                            val showLabel = when (navLabelMode) {
+                                NavLabelMode.ALWAYS -> true
+                                NavLabelMode.SELECTED_ONLY -> selected
+                                NavLabelMode.NEVER -> false
+                            }
+                            val contentColor = lerp(
+                                MaterialTheme.colorScheme.onSurfaceVariant,
+                                MaterialTheme.colorScheme.onSecondaryContainer,
+                                proximity,
+                            )
+                            val iconScale = 1f + 0.08f * proximity
+                            val interactionSource = remember { MutableInteractionSource() }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                                    .clickable(
+                                        interactionSource = interactionSource,
+                                        indication = null,
+                                        onClick = { onSelect(index) },
+                                    )
+                                    .padding(horizontal = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = item.icon,
+                                        contentDescription = item.label,
+                                        tint = contentColor,
+                                        modifier = Modifier.size((21.dp * clampedScale * iconScale).coerceIn(17.dp, 25.dp)),
+                                    )
+                                    if (showLabel) {
+                                        Text(
+                                            text = item.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (proximity > 0.5f) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = contentColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
