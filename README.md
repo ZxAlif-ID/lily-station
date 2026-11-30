@@ -83,7 +83,7 @@ Pengguna biasa **tidak perlu** menginstal `gh` CLI atau Android SDK:
 
 1. Buka halaman resmi [**GitHub Releases Lily Station**](https://github.com/ZxAlif-ID/lily-station/releases).
 2. Pilih rilis terbaru (atau *Pre-release* bertanda `alpha`/`beta`/`rc` untuk fitur paling baru).
-3. Di bagian **Assets**, unduh file `lily-station-v*.apk`.
+3. Di bagian **Assets**, unduh `lily-station-v*-arm64-v8a.apk` (**direkomendasikan** untuk hampir semua HP Android modern; pilih `armeabi-v7a` untuk perangkat 32-bit lama). Seluruh APK rilis sudah dioptimasi **R8 + ABI Split**.
 4. *(Opsional, disarankan)* Unduh `SHA256SUMS.txt` atau `MD5SUMS.txt` untuk memverifikasi integritas file APK sebelum dipasang:
    ```bash
    # Linux / macOS / Termux
@@ -92,8 +92,8 @@ Pengguna biasa **tidak perlu** menginstal `gh` CLI atau Android SDK:
    ```
    ```powershell
    # Windows PowerShell
-   Get-FileHash .\lily-station-v*.apk -Algorithm SHA256
-   Get-FileHash .\lily-station-v*.apk -Algorithm MD5
+   Get-FileHash .\lily-station-v*-arm64-v8a.apk -Algorithm SHA256
+   Get-FileHash .\lily-station-v*-arm64-v8a.apk -Algorithm MD5
    ```
 5. Buka file `.apk` di perangkat Android 10+ (API 29+) dan izinkan pemasangan dari sumber tepercaya jika diminta.
 
@@ -104,7 +104,7 @@ Pengguna biasa **tidak perlu** menginstal `gh` CLI atau Android SDK:
 ```bash
 gh release download --repo ZxAlif-ID/lily-station
 # atau unduh artifact CI terbaru:
-gh run download --repo ZxAlif-ID/lily-station -n lily-station-debug-apk
+gh run download --repo ZxAlif-ID/lily-station -n lily-station-release-apks
 ```
 
 #### Build dari Source
@@ -114,10 +114,10 @@ Prasyarat: **JDK 17**, **Android SDK (API 35)**, dan **Gradle 8.11.1**.
 git clone https://github.com/ZxAlif-ID/lily-station.git
 cd lily-station
 gradle :core:model:test testDebugUnitTest
-gradle lintDebug assembleDebug
+gradle lintDebug assembleRelease
 ```
 
-Output APK berada di `app/build/outputs/apk/debug/app-debug.apk`.
+Output APK R8 berada di `app/build/outputs/apk/release/` (`app-arm64-v8a-release.apk` & `app-armeabi-v7a-release.apk`).
 
 </details>
 

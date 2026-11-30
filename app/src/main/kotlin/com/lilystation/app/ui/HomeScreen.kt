@@ -345,7 +345,11 @@ fun HomeScreen(
                 )
             }
         } else {
-            items(folders.take(10), key = { it.path }) { folder ->
+            items(
+                items = folders.take(10),
+                key = { it.path },
+                contentType = { "folder" },
+            ) { folder ->
                 Surface(
                     onClick = { onNavigateFiles(folder.path) },
                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -561,7 +565,11 @@ private fun ApkQuickSheet(
                     modifier = Modifier.height(360.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    items(apkFiles, key = { it.path }) { item ->
+                    items(
+                        items = apkFiles,
+                        key = { it.path },
+                        contentType = { "apk" },
+                    ) { item ->
                         val file = remember(item.path) { File(item.path) }
                         FileListRow(
                             title = item.fileName,
@@ -569,7 +577,7 @@ private fun ApkQuickSheet(
                             trailingMeta = formatBytes(item.sizeBytes),
                             icon = Icons.Rounded.Android,
                             iconTint = MaterialTheme.colorScheme.secondary,
-                            thumbnail = thumbnailSlotFor(file, targetPx = 144),
+                            thumbnail = thumbnailSlotFor(file, lastModifiedMs = item.lastModifiedMs, targetPx = 144),
                             onClick = { onPreviewFile(file) },
                             onLongClick = { onShowDetails(file) },
                             onMoreClick = { onShowDetails(file) },

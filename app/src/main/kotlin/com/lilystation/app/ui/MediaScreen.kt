@@ -1,5 +1,6 @@
 package com.lilystation.app.ui
 
+import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,23 +46,40 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
+import com.lilystation.app.engine.MediaItemRecord
+import com.lilystation.app.preview.GalleryMediaItem
 import com.lilystation.core.designsystem.component.EmptyStateCard
 import com.lilystation.core.designsystem.component.FileGridTile
 import com.lilystation.core.designsystem.component.FileListRow
 import com.lilystation.core.designsystem.component.IconFilterChip
 import com.lilystation.core.model.FileCategory
 import com.lilystation.core.model.MediaPlatform
+import com.lilystation.core.model.ParsedMediaItem
 import com.lilystation.core.model.StorageScanResult
 import java.io.File
+
+@Immutable
+private data class MediaDisplayItem(
+    val path: String,
+    val fileName: String,
+    val sizeBytes: Long,
+    val lastModifiedMs: Long,
+    val durationMs: Long,
+    val category: FileCategory,
+    val contentUri: Uri?,
+    val mediaInfo: ParsedMediaItem?,
+)
 
 @Composable
 fun MediaScreen(
     hasStorageAccess: Boolean,
+    mediaStoreItems: List<MediaItemRecord>,
     scanResult: StorageScanResult?,
     selectedCategory: FileCategory?,
     onSelectCategory: (FileCategory?) -> Unit,
     onRequestPermission: () -> Unit,
     onPreviewFile: (File) -> Unit,
+    onOpenGallery: (List<GalleryMediaItem>, Int) -> Unit,
     onShowDetails: (File) -> Unit,
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -68,31 +87,77 @@ fun MediaScreen(
     var selectedTag by remember { mutableStateOf<String?>(null) }
     var isGridView by remember { mutableStateOf(true) }
 
-    val visualMedia = scanResult?.mediaFiles.orEmpty()
-    val audioMedia = scanResult?.audioFiles.orEmpty()
-    val allItems = remember(visualMedia, audioMedia, selectedCategory) {
-        when (selectedCategory) {
-            FileCategory.VIDEOS -> visualMedia.filter { it.category == FileCategory.VIDEOS }
-            FileCategory.IMAGES -> visualMedia.filter { it.category == FileCategory.IMAGES }
-            FileCategory.AUDIO -> audioMedia
-            else -> visualMedia
+    val mergedItems = remember(mediaStoreItems, scanResult) {
+        if (mediaStoreItems.isNotEmpty()) {
+            mediaStoreItems.map { rec ->
+                MediaDisplayItem(
+                    path = rec.path,
+                    fileName = rec.displayName,
+                    sizeBytes = rec.sizeBytes,
+                    lastModifiedMs = rec.lastModifiedMs,
+                    durationMs = rec.durationMs,
+                    category = rec.category,
+                    contentUri = rec.contentUri,
+                    mediaInfo = rec.mediaInfo,
+                )
+            }
+        } else {
+            val visual = scanResult?.mediaFiles.orEmpty()
+            val audio = scanResult?.audioFiles.orEmpty()
+            (visual + audio).distinctBy { it.path }.map { df ->
+                MediaDisplayItem(
+                    path = df.path,
+                    fileName = df.fileName,
+                    sizeBytes = df.sizeBytes,
+                    lastModifiedMs = df.lastModifiedMs,
+                    durationMs = 0L,
+                    category = df.category,
+                    contentUri = null,
+                    mediaInfo = df.mediaInfo,
+                )
+            }
         }
     }
 
-    val discoveredPlatforms = remember(scanResult) {
-        MediaPlatform.entries.filter { (scanResult?.platformCounts?.get(it) ?: 0) > 0 }
+    val visualItems = remember(mergedItems) {
+        mergedItems.filter { it.category == FileCategory.VIDEOS || it.category == FileCategory.IMAGES }
     }
-    val discoveredTags = remember(allItems) {
+    val videoCount = remember(mergedItems) { mergedItems.count { it.category == FileCategory.VIDEOS } }
+    val imageCount = remember(mergedItems) { mergedItems.count { it.category == FileCategory.IMAGES } }
+    val audioCount = remember(mergedItems) { mergedItems.count { it.category == FileCategory.AUDIO } }
+
+    val categoryFiltered = remember(mergedItems, visualItems, selectedCategory) {
+        when (selectedCategory) {
+            FileCategory.VIDEOS -> mergedItems.filter { it.category == FileCategory.VIDEOS }
+            FileCategory.IMAGES -> mergedItems.filter { it.category == FileCategory.IMAGES }
+            FileCategory.AUDIO -> mergedItems.filter { it.category == FileCategory.AUDIO }
+            else -> visualItems
+        }
+    }
+
+    val platformCounts = remember(visualItems) {
+        val counts = mutableMapOf<MediaPlatform, Int>()
+        visualItems.forEach { item ->
+            item.mediaInfo?.platform?.let { p ->
+                counts[p] = (counts[p] ?: 0) + 1
+            }
+        }
+        counts
+    }
+    val discoveredPlatforms = remember(platformCounts) {
+        MediaPlatform.entries.filter { (platformCounts[it] ?: 0) > 0 }
+    }
+    val discoveredTags = remember(categoryFiltered) {
         val tags = linkedSetOf<String>()
-        allItems.forEach { file ->
+        categoryFiltered.forEach { file ->
             file.mediaInfo?.creator?.let { tags.add("@$it") }
             file.mediaInfo?.tags?.forEach { tags.add(it) }
         }
         tags.take(15)
     }
 
-    val filteredMedia = remember(allItems, searchQuery, selectedPlatform, selectedTag) {
-        allItems.filter { item ->
+    val filteredMedia = remember(categoryFiltered, searchQuery, selectedPlatform, selectedTag) {
+        categoryFiltered.filter { item ->
             val matchesPlatform = selectedPlatform == null || item.mediaInfo?.platform == selectedPlatform
             val matchesTag = selectedTag == null ||
                 (selectedTag!!.startsWith("@") && item.mediaInfo?.creator == selectedTag!!.drop(1)) ||
@@ -101,6 +166,31 @@ fun MediaScreen(
                 item.fileName.contains(searchQuery, ignoreCase = true) ||
                 (item.mediaInfo?.creator?.contains(searchQuery, ignoreCase = true) == true)
             matchesPlatform && matchesTag && matchesQuery
+        }
+    }
+
+    val filteredVisualGallery = remember(filteredMedia) {
+        filteredMedia.filter { it.category == FileCategory.IMAGES || it.category == FileCategory.VIDEOS }.map {
+            GalleryMediaItem(
+                file = File(it.path),
+                lastModifiedMs = it.lastModifiedMs,
+                sizeBytes = it.sizeBytes,
+                durationMs = it.durationMs,
+                contentUri = it.contentUri,
+            )
+        }
+    }
+
+    val openItem: (MediaDisplayItem) -> Unit = { item ->
+        if (item.category == FileCategory.IMAGES || item.category == FileCategory.VIDEOS) {
+            val idx = filteredVisualGallery.indexOfFirst { it.file.absolutePath == File(item.path).absolutePath }
+            if (idx >= 0) {
+                onOpenGallery(filteredVisualGallery, idx)
+            } else {
+                onPreviewFile(File(item.path))
+            }
+        } else {
+            onPreviewFile(File(item.path))
         }
     }
 
@@ -180,19 +270,18 @@ fun MediaScreen(
         }
 
         // Category Filter Row (All Media / Videos / Images / Audio)
-        val counts = scanResult?.categoryCounts.orEmpty()
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             IconFilterChip(
-                label = "All (${visualMedia.size})",
+                label = "All (${visualItems.size})",
                 icon = Icons.Rounded.PermMedia,
                 selected = selectedCategory == null,
                 onClick = { onSelectCategory(null) },
             )
             IconFilterChip(
-                label = "Videos (${counts[FileCategory.VIDEOS] ?: 0})",
+                label = "Videos ($videoCount)",
                 icon = Icons.Rounded.VideoLibrary,
                 selected = selectedCategory == FileCategory.VIDEOS,
                 onClick = {
@@ -200,7 +289,7 @@ fun MediaScreen(
                 },
             )
             IconFilterChip(
-                label = "Images (${counts[FileCategory.IMAGES] ?: 0})",
+                label = "Images ($imageCount)",
                 icon = Icons.Rounded.Image,
                 selected = selectedCategory == FileCategory.IMAGES,
                 onClick = {
@@ -208,7 +297,7 @@ fun MediaScreen(
                 },
             )
             IconFilterChip(
-                label = "Audio (${counts[FileCategory.AUDIO] ?: audioMedia.size})",
+                label = "Audio ($audioCount)",
                 icon = Icons.Rounded.AudioFile,
                 selected = selectedCategory == FileCategory.AUDIO,
                 onClick = {
@@ -230,7 +319,7 @@ fun MediaScreen(
                     onClick = { selectedPlatform = null },
                 )
                 discoveredPlatforms.forEach { platform ->
-                    val count = scanResult?.platformCounts?.get(platform) ?: 0
+                    val count = platformCounts[platform] ?: 0
                     IconFilterChip(
                         label = "${platform.displayName} ($count)",
                         icon = if (platform == MediaPlatform.SCREENSHOTS) {
@@ -301,17 +390,33 @@ fun MediaScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = 20.dp),
             ) {
-                items(filteredMedia.take(150), key = { it.path }) { item ->
+                items(
+                    items = filteredMedia,
+                    key = { it.path },
+                    contentType = { it.category },
+                ) { item ->
                     val file = remember(item.path) { File(item.path) }
                     val colorScheme = MaterialTheme.colorScheme
                     val creatorPrefix = item.mediaInfo?.creator?.let { "@$it • " } ?: ""
+                    val durationBadge = if (item.category == FileCategory.VIDEOS && item.durationMs > 0L) {
+                        formatDuration(item.durationMs)
+                    } else {
+                        null
+                    }
                     FileGridTile(
                         title = item.fileName,
                         meta = "$creatorPrefix${formatBytes(item.sizeBytes)}",
                         icon = categoryIcon(item.category),
                         iconTint = categoryTint(item.category, colorScheme),
-                        thumbnail = thumbnailSlotFor(file, targetPx = 280),
-                        onClick = { onPreviewFile(file) },
+                        thumbnail = thumbnailSlotFor(
+                            file = file,
+                            lastModifiedMs = item.lastModifiedMs,
+                            targetPx = 280,
+                            contentUri = item.contentUri,
+                        ),
+                        durationBadge = durationBadge,
+                        modifier = Modifier.animateItem(),
+                        onClick = { openItem(item) },
                         onLongClick = { onShowDetails(file) },
                     )
                 }
@@ -322,19 +427,30 @@ fun MediaScreen(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 contentPadding = PaddingValues(bottom = 20.dp),
             ) {
-                items(filteredMedia.take(250), key = { it.path }) { item ->
+                items(
+                    items = filteredMedia,
+                    key = { it.path },
+                    contentType = { it.category },
+                ) { item ->
                     val file = remember(item.path) { File(item.path) }
                     val colorScheme = MaterialTheme.colorScheme
                     val platformPart = item.mediaInfo?.platform?.displayName ?: item.category.label
                     val creatorPart = item.mediaInfo?.creator?.let { " • @$it" } ?: ""
+                    val durPart = if (item.durationMs > 0L) " • ${formatDuration(item.durationMs)}" else ""
                     FileListRow(
                         title = item.fileName,
-                        subtitle = "$platformPart$creatorPart • ${formatCompactDate(item.lastModifiedMs)}",
+                        subtitle = "$platformPart$creatorPart$durPart • ${formatCompactDate(item.lastModifiedMs)}",
                         trailingMeta = formatBytes(item.sizeBytes),
                         icon = categoryIcon(item.category),
                         iconTint = categoryTint(item.category, colorScheme),
-                        thumbnail = thumbnailSlotFor(file, targetPx = 144),
-                        onClick = { onPreviewFile(file) },
+                        thumbnail = thumbnailSlotFor(
+                            file = file,
+                            lastModifiedMs = item.lastModifiedMs,
+                            targetPx = 144,
+                            contentUri = item.contentUri,
+                        ),
+                        modifier = Modifier.animateItem(),
+                        onClick = { openItem(item) },
                         onLongClick = { onShowDetails(file) },
                         onMoreClick = { onShowDetails(file) },
                     )

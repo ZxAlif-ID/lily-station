@@ -90,7 +90,7 @@ jobs:
       - name: Quality Gate - Android Lint
         run: gradle lintDebug --stacktrace
 
-      - name: Build installable APK
+      - name: Build R8 Split Release APKs
         id: build
         env:
           TAG: ${{ steps.meta.outputs.tag }}
@@ -108,25 +108,30 @@ jobs:
             RELEASE_KEY_PASSWORD="$KEY_PASSWORD" \
               gradle assembleRelease --stacktrace
             rm -f "$RUNNER_TEMP/release.jks"
-            APK_NAME="lily-station-${TAG}-release.apk"
-            cp app/build/outputs/apk/release/app-release.apk "release-assets/${APK_NAME}"
-            FLAVOR_LABEL="release-signed"
+            FLAVOR_LABEL="release-signed (R8 + ABI split)"
           else
-            gradle assembleDebug --stacktrace
-            APK_NAME="lily-station-${TAG}-debug.apk"
-            cp app/build/outputs/apk/debug/app-debug.apk "release-assets/${APK_NAME}"
-            FLAVOR_LABEL="debug-signed · installable preview"
+            gradle assembleRelease --stacktrace
+            FLAVOR_LABEL="release-r8 · preview-signed (R8 + ABI split)"
           fi
-          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+
+          ARM64_SRC=$(ls app/build/outputs/apk/release/*arm64-v8a*.apk | head -n 1)
+          ARMV7_SRC=$(ls app/build/outputs/apk/release/*armeabi-v7a*.apk | head -n 1)
+          ARM64_NAME="lily-station-${TAG}-arm64-v8a.apk"
+          ARMV7_NAME="lily-station-${TAG}-armeabi-v7a.apk"
+
+          cp "$ARM64_SRC" "release-assets/${ARM64_NAME}"
+          cp "$ARMV7_SRC" "release-assets/${ARMV7_NAME}"
+          ls -lh release-assets/*.apk
+
+          echo "arm64_name=${ARM64_NAME}" >> "$GITHUB_OUTPUT"
+          echo "armv7_name=${ARMV7_NAME}" >> "$GITHUB_OUTPUT"
           echo "flavor_label=${FLAVOR_LABEL}" >> "$GITHUB_OUTPUT"
 
       - name: Generate and verify SHA256SUMS.txt and MD5SUMS.txt
-        env:
-          APK_NAME: ${{ steps.build.outputs.apk_name }}
         run: |
           cd release-assets
-          sha256sum "${APK_NAME}" > SHA256SUMS.txt
-          md5sum "${APK_NAME}" > MD5SUMS.txt
+          sha256sum *.apk > SHA256SUMS.txt
+          md5sum *.apk > MD5SUMS.txt
           sha256sum -c SHA256SUMS.txt
           md5sum -c MD5SUMS.txt
 
@@ -137,7 +142,8 @@ jobs:
           STATUS_LABEL: ${{ steps.meta.outputs.status_label }}
           FLAVOR_LABEL: ${{ steps.build.outputs.flavor_label }}
           SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
-          APK_NAME: ${{ steps.build.outputs.apk_name }}
+          ARM64_NAME: ${{ steps.build.outputs.arm64_name }}
+          ARMV7_NAME: ${{ steps.build.outputs.armv7_name }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
         run: |
@@ -151,7 +157,8 @@ jobs:
           status_label = os.environ["STATUS_LABEL"]
           flavor_label = os.environ["FLAVOR_LABEL"]
           short_sha = os.environ["SHORT_SHA"]
-          apk_name = os.environ["APK_NAME"]
+          arm64_name = os.environ["ARM64_NAME"]
+          armv7_name = os.environ["ARMV7_NAME"]
           repo = os.environ["REPO"]
           run_id = os.environ["RUN_ID"]
 
@@ -165,13 +172,15 @@ jobs:
               return f"{num_bytes} B"
 
           assets_dir = Path("release-assets")
-          apk_size = fmt_size((assets_dir / apk_name).stat().st_size)
-          sha_text = (assets_dir / "SHA256SUMS.txt").read_text(encoding="utf-8").strip()
-          md5_text = (assets_dir / "MD5SUMS.txt").read_text(encoding="utf-8").strip()
+          arm64_size = fmt_size((assets_dir / arm64_name).stat().st_size)
+          armv7_size = fmt_size((assets_dir / armv7_name).stat().st_size)
+          sha_lines = (assets_dir / "SHA256SUMS.txt").read_text(encoding="utf-8").strip().splitlines()
+          md5_lines = (assets_dir / "MD5SUMS.txt").read_text(encoding="utf-8").strip().splitlines()
           sha_size = fmt_size((assets_dir / "SHA256SUMS.txt").stat().st_size)
           md5_size = fmt_size((assets_dir / "MD5SUMS.txt").stat().st_size)
-          sha_hash = sha_text.split()[0]
-          md5_hash = md5_text.split()[0]
+
+          sha_map = {line.split()[1]: line.split()[0] for line in sha_lines if len(line.split()) >= 2}
+          md5_map = {line.split()[1]: line.split()[0] for line in md5_lines if len(line.split()) >= 2}
 
           changelog_text = Path("CHANGELOG.md").read_text(encoding="utf-8")
           pattern = re.compile(
@@ -183,7 +192,7 @@ jobs:
 
           lines = [
               f"> **Status:** {status_label} · **Flavor:** {flavor_label}",
-              f"> **Base:** `{short_sha}` · **APK:** `{apk_name}` · **CI:** [Run #{run_id}]({ci_url}) · **Tag:** `{tag}`",
+              f"> **Base:** `{short_sha}` · **Recommended APK:** `{arm64_name}` · **CI:** [Run #{run_id}]({ci_url}) · **Tag:** `{tag}`",
               "",
               "## Ringkasan Perubahan",
               changelog_section,
@@ -192,14 +201,17 @@ jobs:
               "",
               "| File | Ukuran | Keterangan |",
               "|---|---|---|",
-              f"| `{apk_name}` | {apk_size} | Paket aplikasi Android 10+ (API 29+) siap pasang |",
-              f"| `SHA256SUMS.txt` | {sha_size} | Checksum SHA-256 resmi untuk verifikasi integritas APK |",
-              f"| `MD5SUMS.txt` | {md5_size} | Checksum MD5 resmi untuk verifikasi cepat APK |",
+              f"| `{arm64_name}` | {arm64_size} | **Direkomendasikan** untuk hampir semua HP Android modern (`arm64-v8a`, R8 optimized) |",
+              f"| `{armv7_name}` | {armv7_size} | Untuk perangkat 32-bit (`armeabi-v7a`, R8 optimized) |",
+              f"| `SHA256SUMS.txt` | {sha_size} | Checksum SHA-256 resmi untuk semua APK |",
+              f"| `MD5SUMS.txt` | {md5_size} | Checksum MD5 resmi untuk verifikasi cepat |",
               "",
               "## Verifikasi Checksum",
               "",
-              f"- **SHA-256:** `{sha_hash}`",
-              f"- **MD5:** `{md5_hash}`",
+              f"- **`{arm64_name}` SHA-256:** `{sha_map.get(arm64_name, '')}`",
+              f"- **`{arm64_name}` MD5:** `{md5_map.get(arm64_name, '')}`",
+              f"- **`{armv7_name}` SHA-256:** `{sha_map.get(armv7_name, '')}`",
+              f"- **`{armv7_name}` MD5:** `{md5_map.get(armv7_name, '')}`",
               "",
               "```bash",
               "# Linux / macOS / Termux",
@@ -209,13 +221,13 @@ jobs:
               "",
               "```powershell",
               "# Windows PowerShell",
-              f"Get-FileHash .\\{apk_name} -Algorithm SHA256",
-              f"Get-FileHash .\\{apk_name} -Algorithm MD5",
+              f"Get-FileHash .\\{arm64_name} -Algorithm SHA256",
+              f"Get-FileHash .\\{arm64_name} -Algorithm MD5",
               "```",
               "",
               "## Cara Instalasi",
               "",
-              f"1. Unduh `{apk_name}` langsung dari daftar **Assets** di halaman rilis ini (tanpa perlu CLI).",
+              f"1. Unduh `{arm64_name}` (atau `armeabi-v7a` untuk perangkat 32-bit lama) langsung dari daftar **Assets**.",
               "2. *(Opsional)* Verifikasi file unduhan dengan `SHA256SUMS.txt` atau `MD5SUMS.txt`.",
               "3. Buka file `.apk` di perangkat Android 10+ (izinkan pemasangan dari sumber tepercaya jika diminta).",
               "",

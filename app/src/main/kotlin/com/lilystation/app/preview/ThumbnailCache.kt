@@ -11,15 +11,24 @@ import android.graphics.drawable.Drawable
 import android.graphics.pdf.PdfRenderer
 import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
+import android.util.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.coroutineContext
 
 data class ApkMetadata(
     val appLabel: String,
@@ -33,11 +42,15 @@ data class ApkMetadata(
 
 object ThumbnailCache {
     private const val MAX_CACHE_BYTES = 24 * 1024 * 1024
+    private const val MAX_CONCURRENT_DECODES = 4
 
     val imageExtensions: Set<String> =
         setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "avif", "bmp")
     val videoExtensions: Set<String> =
         setOf("mp4", "mkv", "webm", "mov", "3gp", "avi")
+
+    private val decodeSemaphore = Semaphore(MAX_CONCURRENT_DECODES)
+    private val mediaUriIndex = ConcurrentHashMap<String, Uri>()
 
     private val cache: LruCache<String, ImageBitmap> = run {
         val budget = (Runtime.getRuntime().maxMemory() / 8L).coerceAtMost(MAX_CACHE_BYTES.toLong()).toInt()
@@ -47,7 +60,20 @@ object ThumbnailCache {
         }
     }
 
-    fun key(file: File, sizePx: Int): String = "${file.absolutePath}:${file.lastModified()}:$sizePx"
+    fun registerMediaStoreUris(entries: Map<String, Uri>) {
+        mediaUriIndex.putAll(entries)
+    }
+
+    fun uriForPath(path: String): Uri? =
+        mediaUriIndex[path] ?: mediaUriIndex[path.replace('\\', '/')]
+
+    fun key(path: String, lastModifiedMs: Long, sizePx: Int): String = "$path:$lastModifiedMs:$sizePx"
+
+    fun key(file: File, sizePx: Int): String = key(file.absolutePath, file.lastModified(), sizePx)
+
+    /** Zero-disk-IO memory lookup using caller-supplied [lastModifiedMs]. */
+    fun peek(path: String, lastModifiedMs: Long, sizePx: Int = 256): ImageBitmap? =
+        cache.get(key(path, lastModifiedMs, sizePx))
 
     fun peek(file: File, sizePx: Int = 256): ImageBitmap? = cache.get(key(file, sizePx))
 
@@ -61,29 +87,74 @@ object ThumbnailCache {
     }
 
     suspend fun loadThumbnail(context: Context, file: File, targetPx: Int = 256): ImageBitmap? {
-        val cacheKey = key(file, targetPx)
+        val mtime = withContext(Dispatchers.IO) { file.lastModified() }
+        return loadThumbnail(
+            context = context,
+            file = file,
+            lastModifiedMs = mtime,
+            targetPx = targetPx,
+            contentUri = null,
+        )
+    }
+
+    /**
+     * Loads and caches a downsampled thumbnail without any main-thread disk I/O.
+     * Prefers Android's native OS thumbnail cache (`ContentResolver.loadThumbnail`) when a MediaStore
+     * URI is available, bounded by [decodeSemaphore] to prevent decoder storms during fast scrolling.
+     */
+    suspend fun loadThumbnail(
+        context: Context,
+        file: File,
+        lastModifiedMs: Long,
+        targetPx: Int = 256,
+        contentUri: Uri? = null,
+    ): ImageBitmap? {
+        val path = file.absolutePath
+        val cacheKey = key(path, lastModifiedMs, targetPx)
         cache.get(cacheKey)?.let { return it }
+
         val appContext = context.applicationContext
+        val resolvedUri = contentUri ?: uriForPath(path)
+
         return withContext(Dispatchers.IO) {
-            if (!file.isFile) return@withContext null
-            val ext = file.extension.lowercase(Locale.ROOT)
-            val bitmap: ImageBitmap? = runCatching {
-                when {
-                    ext in imageExtensions -> decodeSampledImage(file, targetPx)
-                    ext in videoExtensions -> videoFrame(file, targetPx)
-                    ext == "pdf" -> renderPdfFirstPage(file, targetPx)
-                    ext == "apk" -> inspectApkInternal(appContext, file)?.icon
-                    else -> null
+            coroutineContext.ensureActive()
+            decodeSemaphore.withPermit {
+                coroutineContext.ensureActive()
+                cache.get(cacheKey)?.let { return@withPermit it }
+                if (!file.isFile) return@withPermit null
+
+                val ext = file.extension.lowercase(Locale.ROOT)
+                val isMedia = ext in imageExtensions || ext in videoExtensions
+
+                val osBitmap: ImageBitmap? = if (isMedia && resolvedUri != null) {
+                    loadFromContentResolver(appContext, resolvedUri, targetPx)
+                } else {
+                    null
                 }
-            }.getOrNull()
-            if (bitmap != null) cache.put(cacheKey, bitmap)
-            bitmap
+
+                val bitmap: ImageBitmap? = osBitmap ?: runCatching {
+                    when {
+                        ext in imageExtensions -> decodeSampledImage(file, targetPx, preferRgb565 = true)
+                        ext in videoExtensions -> videoFrame(file, targetPx)
+                        ext == "pdf" -> renderPdfFirstPage(file, targetPx)
+                        ext == "apk" -> inspectApkInternal(appContext, file)?.icon
+                        else -> null
+                    }
+                }.getOrNull()
+
+                if (bitmap != null) cache.put(cacheKey, bitmap)
+                bitmap
+            }
         }
     }
 
-    /** Decodes an image downsampled so that its longest edge is roughly [maxPx]. */
+    /** Decodes a high-resolution full-viewer image downsampled so its longest edge is <= [maxPx]. */
     suspend fun loadSampledImage(file: File, maxPx: Int): ImageBitmap? = withContext(Dispatchers.IO) {
-        runCatching { decodeSampledImage(file, maxPx) }.getOrNull()
+        coroutineContext.ensureActive()
+        decodeSemaphore.withPermit {
+            coroutineContext.ensureActive()
+            runCatching { decodeSampledImage(file, maxPx, preferRgb565 = false) }.getOrNull()
+        }
     }
 
     /** Returns raw pixel dimensions of an image without decoding it, or null. */
@@ -104,7 +175,31 @@ object ThumbnailCache {
 
     // ---------------------------------------------------------------- internals
 
-    private fun decodeSampledImage(file: File, targetPx: Int): ImageBitmap? {
+    private suspend fun loadFromContentResolver(
+        context: Context,
+        uri: Uri,
+        targetPx: Int,
+    ): ImageBitmap? {
+        val signal = CancellationSignal()
+        val job = coroutineContext[Job]
+        val handle = job?.invokeOnCompletion { cause ->
+            if (cause != null) signal.cancel()
+        }
+        return try {
+            runCatching {
+                context.contentResolver.loadThumbnail(uri, Size(targetPx, targetPx), signal)
+                    ?.asImageBitmap()
+            }.getOrNull()
+        } finally {
+            handle?.dispose()
+        }
+    }
+
+    private fun decodeSampledImage(
+        file: File,
+        targetPx: Int,
+        preferRgb565: Boolean,
+    ): ImageBitmap? {
         val path = file.absolutePath
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, bounds)
@@ -114,13 +209,14 @@ object ThumbnailCache {
         val longest = maxOf(bounds.outWidth, bounds.outHeight)
         while (longest / (sample * 2) >= targetPx) sample *= 2
 
+        val ext = file.extension.lowercase(Locale.ROOT)
+        val useRgb565 = preferRgb565 && (ext == "jpg" || ext == "jpeg" || ext == "bmp")
         val opts = BitmapFactory.Options().apply {
             inSampleSize = sample
-            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inPreferredConfig = if (useRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
         }
         var bmp = BitmapFactory.decodeFile(path, opts) ?: return null
 
-        val ext = file.extension.lowercase(Locale.ROOT)
         if (ext == "jpg" || ext == "jpeg") {
             val rotation = runCatching {
                 when (ExifInterface(path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {

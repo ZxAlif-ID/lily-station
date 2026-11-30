@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import com.lilystation.app.engine.BrowserEntry
 import com.lilystation.app.engine.FileOpsEngine
 import com.lilystation.app.engine.FileSortOrder
+import com.lilystation.app.preview.GalleryMediaItem
 import com.lilystation.app.util.AndroidFileIntents
 import com.lilystation.core.designsystem.component.BreadcrumbPathBar
 import com.lilystation.core.designsystem.component.EmptyStateCard
@@ -86,6 +87,7 @@ import com.lilystation.core.designsystem.component.FileGridTile
 import com.lilystation.core.designsystem.component.FileListRow
 import com.lilystation.core.designsystem.component.QuickJumpChipRow
 import com.lilystation.core.designsystem.component.SelectionActionBar
+import com.lilystation.core.model.FileCategory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -108,6 +110,7 @@ fun FilesExplorerScreen(
     onNavigateDir: (File) -> Unit,
     onRequestPermission: () -> Unit,
     onPreviewFile: (File) -> Unit,
+    onOpenGallery: (List<GalleryMediaItem>, Int) -> Unit,
     onShowDetails: (File) -> Unit,
     onRequestRename: (File) -> Unit,
     onRequestCompress: (List<File>, File) -> Unit,
@@ -207,6 +210,31 @@ fun FilesExplorerScreen(
 
     val selectedFiles = remember(entries, selectedPaths) {
         entries.filter { it.path in selectedPaths }.map { it.file }
+    }
+
+    val visualGalleryItems = remember(entries) {
+        entries.filter {
+            !it.isDirectory && (it.category == FileCategory.IMAGES || it.category == FileCategory.VIDEOS)
+        }.map {
+            GalleryMediaItem(
+                file = it.file,
+                lastModifiedMs = it.lastModifiedMs,
+                sizeBytes = it.sizeBytes,
+            )
+        }
+    }
+
+    val openEntryPreview: (BrowserEntry) -> Unit = { targetEntry ->
+        val galleryIdx = if (targetEntry.category == FileCategory.IMAGES || targetEntry.category == FileCategory.VIDEOS) {
+            visualGalleryItems.indexOfFirst { it.file.absolutePath == targetEntry.file.absolutePath }
+        } else {
+            -1
+        }
+        if (galleryIdx >= 0) {
+            onOpenGallery(visualGalleryItems, galleryIdx)
+        } else {
+            onPreviewFile(targetEntry.file)
+        }
     }
 
     Column(
@@ -543,7 +571,11 @@ fun FilesExplorerScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = 88.dp),
             ) {
-                items(entries, key = { it.path }) { entry ->
+                items(
+                    items = entries,
+                    key = { it.path },
+                    contentType = { if (it.isDirectory) "folder" else "file" },
+                ) { entry ->
                     val colorScheme = MaterialTheme.colorScheme
                     val isSelected = entry.path in selectedPaths
                     val meta = if (entry.isDirectory) {
@@ -557,12 +589,13 @@ fun FilesExplorerScreen(
                         icon = categoryIcon(entry.category, entry.isDirectory),
                         iconTint = categoryTint(entry.category, colorScheme, entry.isDirectory),
                         thumbnail = if (!entry.isDirectory) {
-                            thumbnailSlotFor(entry.file, targetPx = 256)
+                            thumbnailSlotFor(entry.file, lastModifiedMs = entry.lastModifiedMs, targetPx = 256)
                         } else {
                             null
                         },
                         selected = isSelected,
                         selectionMode = selectionMode,
+                        modifier = Modifier.animateItem(),
                         onClick = {
                             if (selectionMode) {
                                 toggleSelection(entry.path)
@@ -570,7 +603,7 @@ fun FilesExplorerScreen(
                                 searchQuery = ""
                                 onNavigateDir(entry.file)
                             } else {
-                                onPreviewFile(entry.file)
+                                openEntryPreview(entry)
                             }
                         },
                         onLongClick = { toggleSelection(entry.path) },
@@ -583,7 +616,11 @@ fun FilesExplorerScreen(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 contentPadding = PaddingValues(bottom = 88.dp),
             ) {
-                items(entries, key = { it.path }) { entry ->
+                items(
+                    items = entries,
+                    key = { it.path },
+                    contentType = { if (it.isDirectory) "folder" else "file" },
+                ) { entry ->
                     val colorScheme = MaterialTheme.colorScheme
                     val isSelected = entry.path in selectedPaths
                     val subtitle = if (entry.isDirectory) {
@@ -594,7 +631,7 @@ fun FilesExplorerScreen(
                     }
                     val trailingMeta = if (entry.isDirectory) "" else formatBytes(entry.sizeBytes)
 
-                    Box {
+                    Box(modifier = Modifier.animateItem()) {
                         FileListRow(
                             title = entry.name,
                             subtitle = subtitle,
@@ -602,7 +639,7 @@ fun FilesExplorerScreen(
                             icon = categoryIcon(entry.category, entry.isDirectory),
                             iconTint = categoryTint(entry.category, colorScheme, entry.isDirectory),
                             thumbnail = if (!entry.isDirectory) {
-                                thumbnailSlotFor(entry.file, targetPx = 144)
+                                thumbnailSlotFor(entry.file, lastModifiedMs = entry.lastModifiedMs, targetPx = 144)
                             } else {
                                 null
                             },
@@ -615,7 +652,7 @@ fun FilesExplorerScreen(
                                     searchQuery = ""
                                     onNavigateDir(entry.file)
                                 } else {
-                                    onPreviewFile(entry.file)
+                                    openEntryPreview(entry)
                                 }
                             },
                             onLongClick = { toggleSelection(entry.path) },
@@ -632,7 +669,7 @@ fun FilesExplorerScreen(
                                     if (entry.isDirectory) {
                                         onNavigateDir(entry.file)
                                     } else {
-                                        onPreviewFile(entry.file)
+                                        openEntryPreview(entry)
                                     }
                                 },
                                 onOpenWith = {

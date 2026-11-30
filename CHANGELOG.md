@@ -2,6 +2,17 @@
 
 Semua perubahan penting pada proyek **Lily Station** dicatat di berkas ini.
 
+## [0.3.0-alpha.1] - 2026-11-30
+
+### Added
+- **In-App Media3 ExoPlayer & Swipeable Photo/Video Gallery (`MediaGalleryViewer`):** Pemutar video bawaan (`androidx.media3:media3-exoplayer` + `view_lily_video_player.xml` TextureView) dengan seekbar, `-10s`/`+10s`, mute, kontrol kecepatan (`0.5x`–`2x`), `HorizontalPager` geser antar foto & video di folder/filter yang sama, zoom gambar dengan spring double-tap/pinch, serta *interruptible swipe-down to dismiss* terinspirasi **ColorOS 17**.
+- **MediaStore Fast Indexer (`MediaStoreRepository`):** Indeks cepat foto, video (dengan badge durasi), dan audio langsung dari Android `MediaStore` di `Dispatchers.IO` (< 300 ms) plus cache thumbnail OS via `ContentResolver.loadThumbnail`.
+- **R8 Release & ABI Split Pipeline:** Konfigurasi R8 full shrinking + `isShrinkResources = true`, filter resource (`en`, `in`), dan `splits.abi` (`arm64-v8a` & `armeabi-v7a`) agar ukuran APK rilis turun drastis ke **< 15–20 MB**.
+
+### Changed
+- **Fluid Motion Physics (`LilyMotion`):** Menambahkan token pegas terkalibrasi (`SpatialSpring`, `SpatialIntOffsetSpring`, `TactileSpring`, `EffectsSpring`, `ProgressSpring`) dan transisi tab direksional tanpa patah.
+- **Zero Main-Thread Disk I/O & Frame Budget Optimization:** Menghapus pemanggilan `File.lastModified()` dari composables scroll (`FormatUtils.rememberAsyncThumbnail`), membungkus `rememberInfiniteTransition` agar non-aktif saat idle (`RescanIconButton`, `AnimatedWavyProgressBar`), membatasi decode serentak via `Semaphore(4)` + `RGB_565` pada `ThumbnailCache`, dan menambahkan `contentType` + `Modifier.animateItem()` pada daftar/grid.
+
 ## [0.2.0-alpha.2] - 2026-11-30
 
 ### Fixed

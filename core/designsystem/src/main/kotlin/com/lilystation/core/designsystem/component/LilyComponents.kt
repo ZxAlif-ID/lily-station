@@ -72,8 +72,8 @@ fun TierStatCard(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.96f else 1f,
-        animationSpec = LilyMotion.ExpressiveSpring,
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = LilyMotion.TactileSpring,
         label = "tierCardScale",
     )
 
@@ -273,7 +273,7 @@ fun StorageOverviewCard(
                 exit = fadeOut() + shrinkVertically(),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AnimatedWavyProgressBar(progress = 0.6f)
+                    AnimatedWavyProgressBar(progress = 0.6f, active = isScanning)
                     if (!scanProgressText.isNullOrBlank()) {
                         Surface(
                             color = MaterialTheme.colorScheme.secondaryContainer,
@@ -355,25 +355,32 @@ fun IconFilterChip(
 fun AnimatedWavyProgressBar(
     progress: Float,
     modifier: Modifier = Modifier,
+    active: Boolean = true,
     activeColor: Color = MaterialTheme.colorScheme.primary,
     trackColor: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f),
 ) {
     val clamped = progress.coerceIn(0f, 1f)
     val animatedProgress by animateFloatAsState(
         targetValue = clamped,
-        animationSpec = LilyMotion.GentleSpring,
+        animationSpec = LilyMotion.ProgressSpring,
         label = "wavyProgress",
     )
-    val phaseTransition = rememberInfiniteTransition(label = "wavePhase")
-    val phase by phaseTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "phase",
-    )
+    val phase = if (active) {
+        val phaseTransition = rememberInfiniteTransition(label = "wavePhase")
+        val animatedPhase by phaseTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1500, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "phase",
+        )
+        animatedPhase
+    } else {
+        0f
+    }
+    val wavePath = remember { Path() }
 
     Canvas(
         modifier = modifier
@@ -393,21 +400,31 @@ fun AnimatedWavyProgressBar(
         )
 
         if (splitX > 2f) {
-            val amplitude = 3.dp.toPx()
-            val wavelength = 22.dp.toPx()
-            val path = Path()
-            var x = 0f
-            while (x <= splitX) {
-                val angle = (x / wavelength) * (2f * PI).toFloat() - phase
-                val y = centerY + sin(angle) * amplitude
-                if (x == 0f) path.moveTo(x, y) else path.lineTo(x, y)
-                x += 3f
+            if (!active) {
+                drawLine(
+                    color = activeColor,
+                    start = Offset(0f, centerY),
+                    end = Offset(splitX, centerY),
+                    strokeWidth = 4.5.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+            } else {
+                val amplitude = 3.dp.toPx()
+                val wavelength = 22.dp.toPx()
+                wavePath.rewind()
+                var x = 0f
+                while (x <= splitX) {
+                    val angle = (x / wavelength) * (2f * PI).toFloat() - phase
+                    val y = centerY + sin(angle) * amplitude
+                    if (x == 0f) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
+                    x += 6f
+                }
+                drawPath(
+                    path = wavePath,
+                    color = activeColor,
+                    style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round),
+                )
             }
-            drawPath(
-                path = path,
-                color = activeColor,
-                style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round),
-            )
         }
     }
 }

@@ -14,6 +14,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 
 object LilyColors {
@@ -31,16 +32,38 @@ object LilyColors {
     val SlateSurfaceHigh = Color(0xFF282530)
 }
 
+/**
+ * Physics-based, interruptible motion tokens inspired by fluid spring choreography
+ * (damped spatial movement + elastic tactile touch feedback + fast non-bouncy opacity transitions).
+ */
 object LilyMotion {
-    val ExpressiveSpring = spring<Float>(
-        dampingRatio = Spring.DampingRatioMediumBouncy,
-        stiffness = Spring.StiffnessMediumLow,
+    val SpatialSpring = spring<Float>(
+        dampingRatio = 0.86f,
+        stiffness = 420f,
     )
 
-    val GentleSpring = spring<Float>(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessLow,
+    val SpatialIntOffsetSpring = spring<IntOffset>(
+        dampingRatio = 0.86f,
+        stiffness = 420f,
     )
+
+    val TactileSpring = spring<Float>(
+        dampingRatio = 0.72f,
+        stiffness = 560f,
+    )
+
+    val EffectsSpring = spring<Float>(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = 700f,
+    )
+
+    val ProgressSpring = spring<Float>(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = 260f,
+    )
+
+    val ExpressiveSpring = TactileSpring
+    val GentleSpring = ProgressSpring
 }
 
 private val LilyDarkScheme = darkColorScheme(

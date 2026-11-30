@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -1265,112 +1264,18 @@ private fun ApkMetaLine(label: String, value: String) {
 
 // ---------------------------------------------------------------- Video & Fallback
 
-private data class VideoMeta(
-    val durationMs: Long,
-    val width: Int,
-    val height: Int,
-    val mimeType: String?,
-)
-
 @Composable
 private fun VideoPreviewPane(file: File, onPlayExternal: () -> Unit) {
-    val context = LocalContext.current
-    var thumb by remember(file) { mutableStateOf<ImageBitmap?>(null) }
-    var meta by remember(file) { mutableStateOf<VideoMeta?>(null) }
-    var loading by remember(file) { mutableStateOf(true) }
-
-    LaunchedEffect(file) {
-        loading = true
-        thumb = ThumbnailCache.loadThumbnail(context, file, targetPx = 720)
-        meta = withContext(Dispatchers.IO) {
-            val mmr = MediaMetadataRetriever()
-            try {
-                mmr.setDataSource(file.absolutePath)
-                VideoMeta(
-                    durationMs = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L,
-                    width = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0,
-                    height = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0,
-                    mimeType = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE),
-                )
-            } catch (_: Throwable) {
-                null
-            } finally {
-                runCatching { mmr.release() }
-            }
-        }
-        loading = false
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Surface(
-            shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                        .clip(MaterialTheme.shapes.large)
-                        .background(Color.Black),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (thumb != null) {
-                        Image(
-                            bitmap = thumb!!,
-                            contentDescription = file.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else if (loading) {
-                        CircularProgressIndicator()
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.6f),
-                        contentColor = Color.White,
-                        onClick = onPlayExternal,
-                        modifier = Modifier.size(64.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Play video", modifier = Modifier.size(36.dp))
-                        }
-                    }
-                }
-
-                val infoParts = buildList {
-                    meta?.takeIf { it.durationMs > 0 }?.let { add(previewFormatDuration(it.durationMs)) }
-                    meta?.takeIf { it.width > 0 && it.height > 0 }?.let { add("${it.width}×${it.height}") }
-                    add(previewFormatBytes(file.length()))
-                    meta?.mimeType?.let { add(it) }
-                }
-                Text(
-                    text = infoParts.joinToString(" · "),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-
-                Button(onClick = onPlayExternal, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Play in Video Player")
-                }
-            }
-        }
-    }
+    var chromeVisible by remember(file.absolutePath) { mutableStateOf(true) }
+    val resolvedUri = remember(file.absolutePath) { ThumbnailCache.uriForPath(file.absolutePath) }
+    InAppVideoPlayerPane(
+        file = file,
+        contentUri = resolvedUri,
+        isActivePage = true,
+        chromeVisible = chromeVisible,
+        onToggleChrome = { chromeVisible = !chromeVisible },
+        onOpenExternal = onPlayExternal,
+    )
 }
 
 @Composable

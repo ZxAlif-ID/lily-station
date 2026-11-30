@@ -199,8 +199,8 @@ fun FileListRow(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.98f else 1f,
-        animationSpec = LilyMotion.ExpressiveSpring,
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = LilyMotion.TactileSpring,
         label = "fileRowScale",
     )
     val shape = RoundedCornerShape(20.dp)
@@ -336,7 +336,7 @@ private fun FileThumbBox(
     }
 }
 
-/** Expressive grid tile: crisp preview area with [meta] badge pill, then a 2-line title. */
+/** Expressive grid tile: crisp preview area with [meta] badge pill and optional [durationBadge], then a 2-line title. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FileGridTile(
@@ -348,14 +348,15 @@ fun FileGridTile(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
     thumbnail: (@Composable () -> Unit)? = null,
+    durationBadge: String? = null,
     selected: Boolean = false,
     selectionMode: Boolean = false,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.96f else 1f,
-        animationSpec = LilyMotion.ExpressiveSpring,
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = LilyMotion.TactileSpring,
         label = "fileTileScale",
     )
 
@@ -417,6 +418,24 @@ fun FileGridTile(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+
+                if (!durationBadge.isNullOrBlank()) {
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(6.dp),
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.68f),
+                    ) {
+                        Text(
+                            text = durationBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                         )
                     }
                 }

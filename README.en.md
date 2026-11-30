@@ -83,7 +83,7 @@ End users do **not** need `gh` CLI or Android Studio:
 
 1. Open the [**Lily Station GitHub Releases**](https://github.com/ZxAlif-ID/lily-station/releases) page.
 2. Pick the latest release (or a tagged `alpha`/`beta`/`rc` **Pre-release** to preview upcoming builds).
-3. Under **Assets**, download `lily-station-v*.apk`.
+3. Under **Assets**, download `lily-station-v*-arm64-v8a.apk` (**recommended** for almost all modern Android phones; choose `armeabi-v7a` for legacy 32-bit devices). Release APKs use **R8 + ABI splits**.
 4. *(Optional, recommended)* Download `SHA256SUMS.txt` or `MD5SUMS.txt` to verify APK integrity before installing:
    ```bash
    # Linux / macOS / Termux
@@ -92,8 +92,8 @@ End users do **not** need `gh` CLI or Android Studio:
    ```
    ```powershell
    # Windows PowerShell
-   Get-FileHash .\lily-station-v*.apk -Algorithm SHA256
-   Get-FileHash .\lily-station-v*.apk -Algorithm MD5
+   Get-FileHash .\lily-station-v*-arm64-v8a.apk -Algorithm SHA256
+   Get-FileHash .\lily-station-v*-arm64-v8a.apk -Algorithm MD5
    ```
 5. Open the `.apk` file on Android 10+ (API 29+) and allow installation from your browser/file manager if prompted.
 
@@ -104,7 +104,7 @@ End users do **not** need `gh` CLI or Android Studio:
 ```bash
 gh release download --repo ZxAlif-ID/lily-station
 # or download the latest CI build artifact:
-gh run download --repo ZxAlif-ID/lily-station -n lily-station-debug-apk
+gh run download --repo ZxAlif-ID/lily-station -n lily-station-release-apks
 ```
 
 #### Build from Source
@@ -114,10 +114,10 @@ Requirements: **JDK 17**, **Android SDK (API 35)**, and **Gradle 8.11.1**.
 git clone https://github.com/ZxAlif-ID/lily-station.git
 cd lily-station
 gradle :core:model:test testDebugUnitTest
-gradle lintDebug assembleDebug
+gradle lintDebug assembleRelease
 ```
 
-Generated APK path: `app/build/outputs/apk/debug/app-debug.apk`.
+Generated R8 APKs are output to `app/build/outputs/apk/release/` (`app-arm64-v8a-release.apk` & `app-armeabi-v7a-release.apk`).
 
 </details>
 

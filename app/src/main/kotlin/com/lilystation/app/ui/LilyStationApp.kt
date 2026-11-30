@@ -19,7 +19,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -95,11 +96,16 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lilystation.app.engine.ArchiveEngine
 import com.lilystation.app.engine.FileOpsEngine
+import com.lilystation.app.engine.MediaItemRecord
+import com.lilystation.app.engine.MediaStoreRepository
 import com.lilystation.app.preview.FileDetailsSheet
 import com.lilystation.app.preview.FilePreviewDialog
+import com.lilystation.app.preview.GalleryMediaItem
+import com.lilystation.app.preview.MediaGalleryViewer
 import com.lilystation.app.preview.ThumbnailCache
 import com.lilystation.app.util.AndroidFileIntents
 import com.lilystation.core.designsystem.component.IconFilterChip
+import com.lilystation.core.designsystem.theme.LilyMotion
 import com.lilystation.core.model.ArchiveFormat
 import com.lilystation.core.model.FileCategory
 import com.lilystation.core.model.ScanRulesConfig
@@ -111,6 +117,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 
 private enum class LilyTab(val label: String, val icon: ImageVector) {
     HOME("Home", Icons.Rounded.Home),
@@ -156,6 +163,7 @@ fun LilyStationApp() {
     val scanProgress by scanProgressFlow.collectAsState()
 
     var scanResult by remember { mutableStateOf<StorageScanResult?>(null) }
+    var mediaStoreItems by remember { mutableStateOf<List<MediaItemRecord>>(emptyList()) }
     var deviceStats by remember { mutableStateOf(DeviceStorageStats(0L, 0L, 0L)) }
 
     // Cross-tab navigation & explorer state
@@ -172,6 +180,7 @@ fun LilyStationApp() {
     var fabMenuExpanded by remember { mutableStateOf(false) }
 
     // Shared dialogs & sheets
+    var galleryState by remember { mutableStateOf<Pair<List<GalleryMediaItem>, Int>?>(null) }
     var previewFile by remember { mutableStateOf<File?>(null) }
     var detailsFile by remember { mutableStateOf<File?>(null) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
@@ -179,6 +188,20 @@ fun LilyStationApp() {
     var deleteTargetFiles by remember { mutableStateOf<List<File>?>(null) }
     var compressRequest by remember { mutableStateOf<CompressRequest?>(null) }
     var extractRequest by remember { mutableStateOf<ExtractRequest?>(null) }
+
+    val openSinglePreview: (File) -> Unit = { target ->
+        val ext = target.extension.lowercase(Locale.ROOT)
+        if (ext in ThumbnailCache.imageExtensions || ext in ThumbnailCache.videoExtensions) {
+            galleryState = listOf(
+                GalleryMediaItem(
+                    file = target,
+                    contentUri = ThumbnailCache.uriForPath(target.absolutePath),
+                ),
+            ) to 0
+        } else {
+            previewFile = target
+        }
+    }
 
     val showMessage: (String) -> Unit = remember(scope, snackbarHostState) {
         { message ->
@@ -288,21 +311,21 @@ fun LilyStationApp() {
         }
     }
 
+    LaunchedEffect(hasStorageAccess, scanTrigger, fsRevision, scanConfig.enablePlatformEnrichment) {
+        if (!hasStorageAccess) {
+            mediaStoreItems = emptyList()
+            return@LaunchedEffect
+        }
+        mediaStoreItems = MediaStoreRepository.queryAllMedia(
+            context = context,
+            enableEnrichment = scanConfig.enablePlatformEnrichment,
+        )
+    }
+
     val refreshAfterFsMutation: () -> Unit = {
         fsRevision++
         scanTrigger++
     }
-
-    val spinTransition = rememberInfiniteTransition(label = "rescanSpin")
-    val spinDegrees by spinTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "rescanAngle",
-    )
 
     Scaffold(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -386,7 +409,8 @@ fun LilyStationApp() {
                         Icon(Icons.Rounded.Search, contentDescription = "Search files")
                     }
 
-                    IconButton(
+                    RescanIconButton(
+                        isScanning = isScanning,
                         onClick = {
                             if (hasStorageAccess) {
                                 scanTrigger++
@@ -395,15 +419,7 @@ fun LilyStationApp() {
                                 requestStoragePermission()
                             }
                         },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Rescan",
-                            modifier = Modifier.graphicsLayer {
-                                rotationZ = if (isScanning) spinDegrees else 0f
-                            },
-                        )
-                    }
+                    )
 
                     Box {
                         IconButton(onClick = { overflowMenuExpanded = true }) {
@@ -523,8 +539,13 @@ fun LilyStationApp() {
                 .fillMaxSize()
                 .padding(innerPadding),
             transitionSpec = {
-                (fadeIn(tween(220)) + scaleIn(initialScale = 0.97f, animationSpec = tween(220)))
-                    .togetherWith(fadeOut(tween(140)))
+                val forward = targetState.ordinal >= initialState.ordinal
+                (slideInHorizontally(LilyMotion.SpatialIntOffsetSpring) { fullW ->
+                    if (forward) fullW / 6 else -fullW / 6
+                } + fadeIn(LilyMotion.EffectsSpring)) togetherWith
+                    (slideOutHorizontally(LilyMotion.SpatialIntOffsetSpring) { fullW ->
+                        if (forward) -fullW / 8 else fullW / 8
+                    } + fadeOut(LilyMotion.EffectsSpring))
             },
             label = "tabTransition",
         ) { tab ->
@@ -554,7 +575,7 @@ fun LilyStationApp() {
                         activeTab = LilyTab.BACKUP
                     },
                     onNavigateVault = { activeTab = LilyTab.VAULT },
-                    onPreviewFile = { previewFile = it },
+                    onPreviewFile = openSinglePreview,
                     onShowDetails = { detailsFile = it },
                 )
 
@@ -569,7 +590,8 @@ fun LilyStationApp() {
                     onSelectedPathsChange = { explorerSelectedPaths = it },
                     onNavigateDir = { explorerDir = it },
                     onRequestPermission = requestStoragePermission,
-                    onPreviewFile = { previewFile = it },
+                    onPreviewFile = openSinglePreview,
+                    onOpenGallery = { items, index -> galleryState = items to index },
                     onShowDetails = { detailsFile = it },
                     onRequestRename = { renameTargetFile = it },
                     onRequestCompress = { sources, dest ->
@@ -605,11 +627,13 @@ fun LilyStationApp() {
 
                 LilyTab.MEDIA -> MediaScreen(
                     hasStorageAccess = hasStorageAccess,
+                    mediaStoreItems = mediaStoreItems,
                     scanResult = scanResult,
                     selectedCategory = mediaSelectedCategory,
                     onSelectCategory = { mediaSelectedCategory = it },
                     onRequestPermission = requestStoragePermission,
-                    onPreviewFile = { previewFile = it },
+                    onPreviewFile = openSinglePreview,
+                    onOpenGallery = { items, index -> galleryState = items to index },
                     onShowDetails = { detailsFile = it },
                 )
 
@@ -624,7 +648,7 @@ fun LilyStationApp() {
                     onClearFocusSection = { backupFocusSection = BackupSectionTarget.OVERVIEW },
                     onUpdateConfig = { scanConfig = it },
                     onRequestPermission = requestStoragePermission,
-                    onPreviewFile = { previewFile = it },
+                    onPreviewFile = openSinglePreview,
                     onShowDetails = { detailsFile = it },
                     onRequestCompress = { sources, dest, format ->
                         compressRequest = CompressRequest(sources, dest, format)
@@ -642,7 +666,7 @@ fun LilyStationApp() {
                     isVaultUnlocked = isVaultUnlocked,
                     onSetVaultUnlocked = { isVaultUnlocked = it },
                     onRequestPermission = requestStoragePermission,
-                    onPreviewFile = { previewFile = it },
+                    onPreviewFile = openSinglePreview,
                     onShowDetails = { detailsFile = it },
                     onShowMessage = showMessage,
                 )
@@ -650,7 +674,26 @@ fun LilyStationApp() {
         }
     }
 
-    // Shared Preview Dialog
+    // Full-screen Swipeable Photo & Video Gallery Viewer (ExoPlayer)
+    galleryState?.let { (items, initialIndex) ->
+        MediaGalleryViewer(
+            items = items,
+            initialIndex = initialIndex,
+            onDismiss = { galleryState = null },
+            onShowDetails = { file ->
+                galleryState = null
+                detailsFile = file
+            },
+            onShare = { file -> AndroidFileIntents.shareFiles(context, listOf(file)) },
+            onOpenExternal = { file -> AndroidFileIntents.openFile(context, file) },
+            onRequestDelete = { file ->
+                galleryState = null
+                deleteTargetFiles = listOf(file)
+            },
+        )
+    }
+
+    // Shared Preview Dialog (PDF, Audio, Text, Archive, APK, Fallback)
     previewFile?.let { file ->
         FilePreviewDialog(
             file = file,
@@ -1159,6 +1202,36 @@ private fun ExtractActionDialog(
             }
         },
     )
+}
+
+@Composable
+private fun RescanIconButton(
+    isScanning: Boolean,
+    onClick: () -> Unit,
+) {
+    val rotation = if (isScanning) {
+        val spinTransition = rememberInfiniteTransition(label = "rescanSpin")
+        val angle by spinTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "rescanAngle",
+        )
+        angle
+    } else {
+        0f
+    }
+
+    IconButton(onClick = onClick) {
+        Icon(
+            imageVector = Icons.Rounded.Refresh,
+            contentDescription = "Rescan",
+            modifier = Modifier.graphicsLayer { rotationZ = rotation },
+        )
+    }
 }
 
 private fun checkStorageAccess(context: Context): Boolean =

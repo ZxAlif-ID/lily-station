@@ -429,7 +429,11 @@ fun VaultScreen(
                 )
             }
         } else {
-            items(displayedFiles.take(100), key = { it.path }) { item ->
+            items(
+                items = displayedFiles.take(100),
+                key = { it.path },
+                contentType = { "vaultFile" },
+            ) { item ->
                 val file = remember(item.path) { File(item.path) }
                 val colorScheme = MaterialTheme.colorScheme
                 FileListRow(
@@ -442,7 +446,7 @@ fun VaultScreen(
                     } else {
                         categoryTint(item.category, colorScheme)
                     },
-                    thumbnail = thumbnailSlotFor(file, targetPx = 144),
+                    thumbnail = thumbnailSlotFor(file, lastModifiedMs = item.lastModifiedMs, targetPx = 144),
                     onClick = { onPreviewFile(file) },
                     onLongClick = { onShowDetails(file) },
                     onMoreClick = { onShowDetails(file) },

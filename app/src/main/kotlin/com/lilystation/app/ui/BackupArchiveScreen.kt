@@ -190,6 +190,7 @@ fun BackupArchiveScreen(
 
                     AnimatedWavyProgressBar(
                         progress = if (isScanning) 0.58f else if (scanResult != null) 1f else 0.1f,
+                        active = isScanning,
                         activeColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
 
@@ -539,7 +540,7 @@ fun BackupArchiveScreen(
                                             trailingMeta = "",
                                             icon = categoryIcon(copy.category),
                                             iconTint = categoryTint(copy.category, colorScheme),
-                                            thumbnail = thumbnailSlotFor(file, targetPx = 128),
+                                            thumbnail = thumbnailSlotFor(file, lastModifiedMs = copy.lastModifiedMs, targetPx = 128),
                                             onClick = { onPreviewFile(file) },
                                             onLongClick = { onShowDetails(file) },
                                             onMoreClick = { onShowDetails(file) },
@@ -571,7 +572,11 @@ fun BackupArchiveScreen(
                 )
             }
         } else {
-            items(largeFiles.take(25), key = { it.path }) { item ->
+            items(
+                items = largeFiles.take(25),
+                key = { it.path },
+                contentType = { "largeFile" },
+            ) { item ->
                 val file = remember(item.path) { File(item.path) }
                 val colorScheme = MaterialTheme.colorScheme
                 FileListRow(
@@ -580,7 +585,7 @@ fun BackupArchiveScreen(
                     trailingMeta = formatBytes(item.sizeBytes),
                     icon = categoryIcon(item.category),
                     iconTint = categoryTint(item.category, colorScheme),
-                    thumbnail = thumbnailSlotFor(file, targetPx = 144),
+                    thumbnail = thumbnailSlotFor(file, lastModifiedMs = item.lastModifiedMs, targetPx = 144),
                     onClick = { onPreviewFile(file) },
                     onLongClick = { onShowDetails(file) },
                     onMoreClick = { onShowDetails(file) },

@@ -1,5 +1,6 @@
 package com.lilystation.app.ui
 
+import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
 import androidx.compose.foundation.Image
@@ -90,6 +91,19 @@ fun formatCompactDate(epochMs: Long): String {
     return formatter.format(Date(epochMs))
 }
 
+fun formatDuration(durationMs: Long): String {
+    if (durationMs <= 0L) return ""
+    val totalSec = durationMs / 1000L
+    val h = totalSec / 3600L
+    val m = (totalSec % 3600L) / 60L
+    val s = totalSec % 60L
+    return if (h > 0L) {
+        String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+    } else {
+        String.format(Locale.US, "%d:%02d", m, s)
+    }
+}
+
 fun buildBreadcrumbSegments(currentDir: File, rootDir: File): List<Pair<String, String>> {
     val rootPath = rootDir.absolutePath.trimEnd(File.separatorChar)
     val currentPath = currentDir.absolutePath.trimEnd(File.separatorChar)
@@ -165,19 +179,28 @@ fun isThumbnailSupportedName(fileName: String, category: FileCategory): Boolean 
 @Composable
 fun rememberAsyncThumbnail(
     file: File,
+    lastModifiedMs: Long,
     targetPx: Int = 192,
+    contentUri: Uri? = null,
 ): ImageBitmap? {
     val context = LocalContext.current
-    val lastModified = file.lastModified()
-    val cached = remember(file.absolutePath, lastModified, targetPx) {
-        if (ThumbnailCache.isThumbnailable(file)) ThumbnailCache.peek(file, targetPx) else null
+    val path = file.absolutePath
+    val thumbEligible = remember(file.name) { ThumbnailCache.isThumbnailable(file) }
+    val cached = remember(path, lastModifiedMs, targetPx) {
+        if (thumbEligible) ThumbnailCache.peek(path, lastModifiedMs, targetPx) else null
     }
-    var bitmap by remember(file.absolutePath, lastModified, targetPx) {
+    var bitmap by remember(path, lastModifiedMs, targetPx) {
         mutableStateOf(cached)
     }
-    LaunchedEffect(file.absolutePath, lastModified, targetPx) {
-        if (bitmap == null && ThumbnailCache.isThumbnailable(file)) {
-            bitmap = ThumbnailCache.loadThumbnail(context, file, targetPx)
+    LaunchedEffect(path, lastModifiedMs, targetPx, contentUri) {
+        if (bitmap == null && thumbEligible) {
+            bitmap = ThumbnailCache.loadThumbnail(
+                context = context,
+                file = file,
+                lastModifiedMs = lastModifiedMs,
+                targetPx = targetPx,
+                contentUri = contentUri,
+            )
         }
     }
     return bitmap
@@ -186,9 +209,16 @@ fun rememberAsyncThumbnail(
 @Composable
 fun thumbnailSlotFor(
     file: File,
+    lastModifiedMs: Long,
     targetPx: Int = 192,
+    contentUri: Uri? = null,
 ): (@Composable () -> Unit)? {
-    val bitmap = rememberAsyncThumbnail(file = file, targetPx = targetPx) ?: return null
+    val bitmap = rememberAsyncThumbnail(
+        file = file,
+        lastModifiedMs = lastModifiedMs,
+        targetPx = targetPx,
+        contentUri = contentUri,
+    ) ?: return null
     return {
         Image(
             bitmap = bitmap,
