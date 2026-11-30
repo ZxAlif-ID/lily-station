@@ -2,6 +2,13 @@
 
 Semua perubahan penting pada proyek **Lily Station** dicatat di berkas ini.
 
+## [0.3.0-alpha.3] - 2026-11-30
+
+### Fixed
+- **Swipe Kiri/Kanan `HorizontalPager` pada Foto & Video (`MediaGalleryViewer`):** Menghapus konsumsi `PointerEventPass.Final` pada container induk `MediaGalleryViewer` yang membatalkan seluruh deteksi swipe horizontal `HorizontalPager`, serta mengganti `detectVerticalDragGestures` dengan pendeteksi berdasar sudut & *touch slop* (`awaitEachGesture`) agar swipe horizontal/diagonal selalu langsung lolos ke pager.
+- **Intersep Sentuhan Video (`InAppVideoPlayerPane`):** Menjadikan `PlayerView` *touch-transparent* (`isClickable = false`, `setOnTouchListener { _, _ -> false }`) dengan overlay tap/double-tap Compose di atasnya sehingga video dapat digeser ke media lain dengan mulus.
+- **Hand-Off Tepi Gambar Zoom & Galeri dari Berbagai Tab:** Menjaga `HorizontalPager` tetap aktif selama foto di-zoom untuk *edge-handoff* tepi ke halaman berikutnya, serta memperluas `openSinglePreview` agar membuka daftar media satu folder dari `MediaStore` saat foto/video dibuka dari Home, Vault, atau Detail.
+
 ## [0.3.0-alpha.2] - 2026-11-30
 
 ### Fixed

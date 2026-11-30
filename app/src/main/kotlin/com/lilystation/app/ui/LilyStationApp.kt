@@ -193,12 +193,37 @@ fun LilyStationApp() {
     val openSinglePreview: (File) -> Unit = { target ->
         val ext = target.extension.lowercase(Locale.ROOT)
         if (ext in ThumbnailCache.imageExtensions || ext in ThumbnailCache.videoExtensions) {
-            galleryState = listOf(
-                GalleryMediaItem(
-                    file = target,
-                    contentUri = ThumbnailCache.uriForPath(target.absolutePath),
-                ),
-            ) to 0
+            val targetPath = target.absolutePath
+            val parentPath = target.parentFile?.absolutePath
+            val siblings = if (parentPath != null && mediaStoreItems.isNotEmpty()) {
+                mediaStoreItems
+                    .filter {
+                        (it.category == FileCategory.IMAGES || it.category == FileCategory.VIDEOS) &&
+                            File(it.path).parentFile?.absolutePath == parentPath
+                    }
+                    .map { rec ->
+                        GalleryMediaItem(
+                            file = File(rec.path),
+                            lastModifiedMs = rec.lastModifiedMs,
+                            sizeBytes = rec.sizeBytes,
+                            durationMs = rec.durationMs,
+                            contentUri = rec.contentUri,
+                        )
+                    }
+            } else {
+                emptyList()
+            }
+            val siblingIdx = siblings.indexOfFirst { it.file.absolutePath == targetPath }
+            if (siblings.isNotEmpty() && siblingIdx >= 0) {
+                galleryState = siblings to siblingIdx
+            } else {
+                galleryState = listOf(
+                    GalleryMediaItem(
+                        file = target,
+                        contentUri = ThumbnailCache.uriForPath(targetPath),
+                    ),
+                ) to 0
+            }
         } else {
             previewFile = target
         }

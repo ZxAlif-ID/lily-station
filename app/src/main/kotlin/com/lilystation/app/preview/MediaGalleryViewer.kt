@@ -1,5 +1,6 @@
 package com.lilystation.app.preview
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -17,12 +18,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,6 +76,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,7 +89,6 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -204,20 +206,27 @@ fun MediaGalleryViewer(
         isVideoScrubbing = false
     }
 
+    val latestIsCurrentZoomed by rememberUpdatedState(isCurrentZoomed)
+    val latestIsVideoScrubbing by rememberUpdatedState(isVideoScrubbing)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .zIndex(12f)
-            .background(Color.Black.copy(alpha = backdropAlpha))
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Final)
-                        event.changes.forEach { it.consume() }
-                    }
-                }
-            },
+            .background(Color.Black.copy(alpha = backdropAlpha)),
     ) {
+        // Sibling click absorber behind pager so background UI cannot be tapped,
+        // without interfering with HorizontalPager swipe pointers.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+        )
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -226,42 +235,75 @@ fun MediaGalleryViewer(
                     scaleX = contentScale
                     scaleY = contentScale
                 }
-                .pointerInput(isCurrentZoomed, isVideoScrubbing) {
-                    if (!isCurrentZoomed && !isVideoScrubbing) {
-                        detectVerticalDragGestures(
-                            onDragStart = {
-                                scope.launch { dismissOffsetY.stop() }
-                            },
-                            onVerticalDrag = { _, dragAmount ->
+                .pointerInput(Unit) {
+                    val touchSlop = viewConfiguration.touchSlop
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val pointerId = down.id
+                        var totalDx = 0f
+                        var totalDy = 0f
+                        var verticalLocked = false
+                        var aborted = false
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (latestIsCurrentZoomed || latestIsVideoScrubbing || event.changes.count { it.pressed } > 1) {
+                                aborted = true
+                                break
+                            }
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) break
+                            if (change.isConsumed) {
+                                aborted = true
+                                break
+                            }
+
+                            val delta = change.position - change.previousPosition
+                            totalDx += delta.x
+                            totalDy += delta.y
+
+                            if (!verticalLocked) {
+                                if (abs(totalDx) > touchSlop && abs(totalDx) >= abs(totalDy)) {
+                                    aborted = true
+                                    break
+                                }
+                                if (abs(totalDy) > touchSlop * 1.3f && abs(totalDy) > abs(totalDx) * 1.6f) {
+                                    verticalLocked = true
+                                    scope.launch { dismissOffsetY.stop() }
+                                }
+                            }
+
+                            if (verticalLocked && delta.y != 0f) {
+                                change.consume()
                                 scope.launch {
-                                    val next = (dismissOffsetY.value + dragAmount).coerceIn(-680f, 680f)
+                                    val next = (dismissOffsetY.value + delta.y).coerceIn(-680f, 680f)
                                     dismissOffsetY.snapTo(next)
                                 }
-                            },
-                            onDragEnd = {
-                                scope.launch {
-                                    if (abs(dismissOffsetY.value) > 165f) {
-                                        val target = if (dismissOffsetY.value >= 0f) 900f else -900f
-                                        dismissOffsetY.animateTo(target, LilyMotion.SpatialSpring)
-                                        onDismiss()
-                                    } else {
-                                        dismissOffsetY.animateTo(0f, LilyMotion.SpatialSpring)
-                                    }
-                                }
-                            },
-                            onDragCancel = {
-                                scope.launch {
+                            }
+                        }
+
+                        if (verticalLocked && !aborted) {
+                            scope.launch {
+                                if (abs(dismissOffsetY.value) > 165f) {
+                                    val target = if (dismissOffsetY.value >= 0f) 900f else -900f
+                                    dismissOffsetY.animateTo(target, LilyMotion.SpatialSpring)
+                                    onDismiss()
+                                } else {
                                     dismissOffsetY.animateTo(0f, LilyMotion.SpatialSpring)
                                 }
-                            },
-                        )
+                            }
+                        } else if (dismissOffsetY.value != 0f) {
+                            scope.launch {
+                                dismissOffsetY.animateTo(0f, LilyMotion.SpatialSpring)
+                            }
+                        }
                     }
                 },
         ) {
             HorizontalPager(
                 state = pagerState,
                 beyondViewportPageCount = 1,
-                userScrollEnabled = !isCurrentZoomed && !isVideoScrubbing,
+                userScrollEnabled = !isVideoScrubbing,
                 key = { idx -> items[idx].file.absolutePath },
                 modifier = Modifier.fillMaxSize(),
             ) { pageIndex ->
@@ -663,6 +705,7 @@ private fun ZoomableImagePage(
  * In-app Media3 [ExoPlayer] video player with dead-centered playback controls,
  * double-tap +/-10s seek zones, slim custom Canvas seekbar, loop toggle, and unified bottom dock.
  */
+@SuppressLint("ClickableViewAccessibility")
 @Composable
 fun InAppVideoPlayerPane(
     file: File,
@@ -800,27 +843,13 @@ fun InAppVideoPlayerPane(
         }
     }
 
+    val latestChromeVisible by rememberUpdatedState(chromeVisible)
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
-            .onSizeChanged { paneSize = it }
-            .pointerInput(file.absolutePath, paneSize) {
-                detectTapGestures(
-                    onTap = {
-                        onSetChromeVisible(!chromeVisible)
-                        interactionNonce++
-                    },
-                    onDoubleTap = { offset ->
-                        val width = paneSize.width.toFloat().coerceAtLeast(1f)
-                        when {
-                            offset.x < width * 0.35f -> performSeekDelta(-10_000L)
-                            offset.x > width * 0.65f -> performSeekDelta(10_000L)
-                            else -> togglePlayPause()
-                        }
-                    },
-                )
-            },
+            .onSizeChanged { paneSize = it },
         contentAlignment = Alignment.Center,
     ) {
         val player = playerInstance
@@ -828,6 +857,11 @@ fun InAppVideoPlayerPane(
             AndroidView(
                 factory = { ctx ->
                     (LayoutInflater.from(ctx).inflate(R.layout.view_lily_video_player, null) as PlayerView).apply {
+                        useController = false
+                        isClickable = false
+                        isFocusable = false
+                        isFocusableInTouchMode = false
+                        setOnTouchListener { _, _ -> false }
                         keepScreenOn = true
                     }
                 },
@@ -855,6 +889,30 @@ fun InAppVideoPlayerPane(
             }
         } else {
             CircularProgressIndicator(color = Color.White)
+        }
+
+        // Compose tap/double-tap overlay above PlayerView so HorizontalPager receives horizontal swipes cleanly
+        if (playbackError == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(file.absolutePath, paneSize) {
+                        detectTapGestures(
+                            onTap = {
+                                onSetChromeVisible(!latestChromeVisible)
+                                interactionNonce++
+                            },
+                            onDoubleTap = { offset ->
+                                val width = paneSize.width.toFloat().coerceAtLeast(1f)
+                                when {
+                                    offset.x < width * 0.35f -> performSeekDelta(-10_000L)
+                                    offset.x > width * 0.65f -> performSeekDelta(10_000L)
+                                    else -> togglePlayPause()
+                                }
+                            },
+                        )
+                    },
+            )
         }
 
         if (isBuffering && playbackError == null && player != null) {
