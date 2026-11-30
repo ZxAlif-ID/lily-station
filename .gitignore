@@ -14,3 +14,12 @@
 *.jks
 *.keystore
 local.properties
+
+# Internal agent & local planning notes
+AGENTS.md
+TASKS.md
+task.md
+CLAUDE.md
+.agents/
+.cursor/
+*.checkpoint.md
