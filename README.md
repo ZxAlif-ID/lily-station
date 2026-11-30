@@ -46,19 +46,17 @@ Penyimpanan Android sering terpecah di berbagai folder unduhan, media sosial, do
 
 | Tab | Fokus | Kemampuan |
 |---|---|---|
-| **Home** | Ringkasan & Banner | • *Hero Banner* maskot **Lily Station** (mendukung gambar kustom dari galeri melalui **Appearance & Theme**)<br>• `StorageOverviewCard` dengan kapasitas nyata perangkat (`StatFs`), bar animasi tersegmen (*Media*, *Archive*, *Vault*), dan indikator scan inline<br>• 4 kartu status interaktif + baris **Smart Clean & Tools** (*Large Files*, *Duplicates*, *Junk Cache*) + kategori cepat & folder teratas |
-| **Files** | Full File Manager | • Penjelajah direktori internal lengkap dengan *quick-jump chips*, breadcrumb navigasi, pencarian lokal, dan tombol *Back* naik folder<br>• Thumbnail async real-time (`ThumbnailCache` untuk foto, video, halaman pertama PDF, dan ikon APK)<br>• Sortir (`Name`, `Size`, `Date`, `Type`), List/Grid toggle, Show Hidden, multi-pilih (`SelectionActionBar`), Copy/Move (*sticky Paste Here*), Rename, Create Folder, Share (`FileProvider`), Extract, dan Delete |
-| **Media** | Unified Media Hub | • Menggabungkan video, foto, dan audio lintas folder tanpa memindahkan file asli<br>• Pencarian real-time + filter kategori, platform, dan `@creator` / `#tag`<br>• Tampilan Grid/List dengan thumbnail async, tap untuk pratinjau penuh, tahan untuk detail & checksum |
-| **Backup** | Arsip & Pembersih | • Progress *wavy bar* Material 3 + daftar file besar (`largeFiles`)<br>• **Archive Engine Nyata:** kompresi & ekstraksi berproteksi Zip-Slip untuk **TAR.ZST** (`zstd-jni`), **7Z LZMA2** (`commons-compress`), **ZIP AES-256** (`zip4j`), **TAR.XZ**, serta inspeksi & ekstraksi **TAR.GZ / TGZ / TAR.BZ2 / TAR**<br>• **Smart Junk Cleaner** (file 0-byte/temp/cache) & **Duplicate Finder (SHA-256)** 2-tahap + aturan scan dinamis |
-| **Vault** | Dokumen & Keamanan | • Daftar otomatis dokumen, `Docs`, dan file sensitif (`INSTANT_VAULT`)<br>• **Biometric Vault Lock:** kunci biometrik/PIN perangkat opsional (`BiometricPrompt`)<br>• **Credentials Guard:** mendeteksi dan meninjau file sensitif (`cookies.txt`, `*apikey*`, `.pem`, `.key`) + pratinjau & checksum MD5/SHA-256 |
+| **Home** | Ringkasan & Akses Cepat | • *Hero Banner* maskot **Lily Station** (mendukung gambar kustom dari galeri)<br>• `StorageOverviewCard` real (`StatFs`), **Interactive Storage Treemap**, **Pinned Folders**, serta kartu cepat **Recycle Bin** & **APK Extractor** |
+| **Files** | Full File Manager | • Browser penyimpanan penuh dengan *quick-jump*, breadcrumb, Pin Folder ke Home, sortir (`Name`, `Size`, `Newest`/`Oldest`, `Type`), List/Grid, Show Hidden<br>• Multi-pilih (`SelectionActionBar`), Copy/Move (*sticky Paste Here*), Rename & **Batch Rename**, Compress, Share, Move to Trash (30d) |
+| **Media** | Unified Media Hub | • Menggabungkan foto, video, dan audio lintas folder; header 2-bar + **Filter & Sort Sheet** + kepadatan grid `2x`/`3x`/`4x`/`List` + *Fast-Scroll Rail* (`MMM yyyy`)<br>• Tekan lama masuk mode multi-pilih untuk **Copy / Move ke `Files`**, **Batch Rename**, **Compress**, **Share**, atau **Trash** |
+| **Backup** | Arsip & Storage Intel | • **Archive Engine Nyata:** **TAR.ZST** (`zstd-jni`), **7Z LZMA2**, **ZIP AES-256**, **TAR.XZ**, **TAR.GZ/BZ2** dengan proteksi Zip-Slip<br>• **Recycle Bin (30d)**, **Similar Photo Finder (`dHash` 64-bit)**, **Duplicate Finder (SHA-256)**, **App Media & Empty Folder Cleaner**, & aturan scan |
+| **Vault** | Dokumen & Keamanan | • Daftar otomatis dokumen, `Docs`, dan file sensitif (`INSTANT_VAULT`)<br>• **Biometric Vault Lock** (`BiometricPrompt`) + **Credentials Guard** & verifikasi MD5/SHA-256 |
 
-### Pratinjau Bawaan & Detail File (`MediaGalleryViewer` & `FilePreviewDialog`)
-- **Galeri Foto & Video Bawaan (`MediaGalleryViewer`):** geser kiri/kanan antar foto & video dalam folder/filter yang sama, zoom cubit/ketuk ganda *spring-physics*, *swipe-down* untuk tutup, serta pemutar video **Media3 ExoPlayer** dengan `-10s`/`+10s`, *double-tap seek*, kecepatan `0.5x`–`2x`, loop, dan *slim scrubber*.
-- **Audio:** pemutar `MediaPlayer` bawaan dengan Play/Pause, seek slider, dan lompat ±10 detik.
-- **PDF:** viewer multi-halaman `PdfRenderer` dengan navigasi halaman dan zoom.
-- **Teks & Kode:** baca cepat hingga 512 KB (`.md`, `.json`, `.kt`, `.py`, `.log`, `.yaml`, dll.) dengan *Copy All*.
-- **Arsip & APK:** daftar isi arsip + dukungan kata sandi + *Extract…*, serta inspeksi ikon, versi, SDK, SHA-256, dan tombol **Install APK**.
-- **Sheet Detail (`FileDetailsSheet`):** ukuran folder async, izin baca/tulis, serta hitung & salin **MD5 + SHA-256** streaming (`ChecksumEngine`).
+### Pratinjau Bawaan, Diagnostik & Detail File (`MediaGalleryViewer`, `FilePreviewDialog`, `LilyDiagnostics`)
+- **Gallery Pro Viewer (`MediaGalleryViewer`):** `ImageDecoder` (Display P3, EXIF, animated GIF/WebP, Ultra HDR Gainmap Android 14+), 1:1 `BitmapRegionDecoder` tile zoom (`1x`–`8x`), 1-tap EXIF/GPS Clean Share, dan tutup 1-jari 2D berbasis kecepatan ala Recent Apps.
+- **Media3 Video Player & Editor:** Portrait <-> Landscape fullscreen (`Auto-Fit`), Hold-to-2x speed, *Lock Screen*, resume otomatis video `>= 2` menit, efek screenshot kaca hening + *Video Frame Capture PNG*, serta **Lossless Quick Trim / Mute** (`MediaMuxer`).
+- **Audio, PDF, Teks, Arsip & APK:** Pemutar audio **Media3 `ExoPlayer`** terpadu (sinkron penuh dengan **Persistent Mini Audio Bar**), viewer PDF `PdfRenderer`, penampil teks/kode 512 KB, daftar isi arsip, inspektor APK + **Dump Diagnostic Log** (`/sdcard/Lily/`).
+- **Navigasi Liquid Glass:** Dock kapsul kaca cair bergaya ColorOS 17 / iOS dengan peregangan elastis dan gestur geser jari antar-tab.
 
 ---
 

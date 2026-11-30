@@ -105,6 +105,9 @@ import com.lilystation.app.engine.ArchiveEngine
 import com.lilystation.app.engine.FileOpsEngine
 import com.lilystation.app.engine.MediaItemRecord
 import com.lilystation.app.engine.MediaStoreRepository
+import com.lilystation.app.engine.PinnedFoldersStore
+import com.lilystation.app.engine.TrashEngine
+import com.lilystation.app.engine.TrashEntry
 import com.lilystation.app.preview.FileDetailsSheet
 import com.lilystation.app.preview.FilePreviewDialog
 import com.lilystation.app.preview.GalleryMediaItem
@@ -213,11 +216,27 @@ fun LilyStationApp(
     var detailsFile by remember { mutableStateOf<File?>(null) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var renameTargetFile by remember { mutableStateOf<File?>(null) }
+    var batchRenameTargets by remember { mutableStateOf<List<File>?>(null) }
     var deleteTargetFiles by remember { mutableStateOf<List<File>?>(null) }
     var compressRequest by remember { mutableStateOf<CompressRequest?>(null) }
     var extractRequest by remember { mutableStateOf<ExtractRequest?>(null) }
     var videoTrimRequest by remember { mutableStateOf<VideoTrimRequest?>(null) }
+    var showTrashSheet by remember { mutableStateOf(false) }
+    var showApkExtractorSheet by remember { mutableStateOf(false) }
+    var pinnedFolders by remember(context) { mutableStateOf(PinnedFoldersStore.list(context)) }
+    var trashEntries by remember { mutableStateOf<List<TrashEntry>>(emptyList()) }
     val globalAudioState by GlobalAudioPlayer.state.collectAsState()
+
+    val trashTotalBytes = remember(trashEntries) { trashEntries.sumOf { it.sizeBytes } }
+
+    LaunchedEffect(hasStorageAccess, fsRevision) {
+        if (hasStorageAccess) {
+            trashEntries = withContext(Dispatchers.IO) {
+                TrashEngine.purgeExpired(maxAgeDays = 30)
+                TrashEngine.listTrash()
+            }
+        }
+    }
 
     LaunchedEffect(globalAudioState.isPlaying, globalAudioState.file) {
         while (isActive && globalAudioState.file != null && globalAudioState.isPlaying) {
@@ -694,6 +713,14 @@ fun LilyStationApp(
                         onNavigateVault = { activeTab = LilyTab.VAULT },
                         onPreviewFile = openSinglePreview,
                         onShowDetails = { detailsFile = it },
+                        pinnedFolders = pinnedFolders,
+                        trashCount = trashEntries.size,
+                        trashBytes = trashTotalBytes,
+                        onUnpinFolder = { path ->
+                            pinnedFolders = PinnedFoldersStore.remove(context, path)
+                        },
+                        onOpenTrash = { showTrashSheet = true },
+                        onOpenApkExtractor = { showApkExtractorSheet = true },
                         bottomBarPadding = bottomDockPadding,
                     )
 
@@ -741,6 +768,15 @@ fun LilyStationApp(
                             }
                         },
                         onShowMessage = showMessage,
+                        isPinned = explorerDir.absolutePath in pinnedFolders,
+                        onTogglePinDir = { dir ->
+                            val wasPinned = dir.absolutePath in pinnedFolders
+                            pinnedFolders = PinnedFoldersStore.togglePin(context, dir.absolutePath)
+                            showMessage(if (wasPinned) "Unpinned ${dir.name}" else "Pinned ${dir.name} to Home")
+                        },
+                        onRequestBatchRename = { targets ->
+                            batchRenameTargets = targets
+                        },
                         bottomBarPadding = bottomDockPadding,
                     )
 
@@ -754,6 +790,29 @@ fun LilyStationApp(
                         onPreviewFile = openSinglePreview,
                         onOpenGallery = { items, index -> galleryState = items to index },
                         onShowDetails = { detailsFile = it },
+                        onCopyFiles = { files ->
+                            explorerClipboard = FileClipboardState(files, isMove = false)
+                            activeTab = LilyTab.FILES
+                            showMessage("Copied ${files.size} media item(s) — pick destination folder and tap Paste Here")
+                        },
+                        onMoveFiles = { files ->
+                            explorerClipboard = FileClipboardState(files, isMove = true)
+                            activeTab = LilyTab.FILES
+                            showMessage("Ready to move ${files.size} media item(s) — pick destination folder and tap Paste Here")
+                        },
+                        onCompressFiles = { files ->
+                            val dest = files.firstOrNull()?.parentFile ?: storageRoot
+                            compressRequest = CompressRequest(files, dest)
+                        },
+                        onBatchRenameFiles = { files ->
+                            batchRenameTargets = files
+                        },
+                        onShareFiles = { files ->
+                            AndroidFileIntents.shareFiles(context, files)
+                        },
+                        onDeleteFiles = { files ->
+                            deleteTargetFiles = files
+                        },
                         bottomBarPadding = bottomDockPadding,
                     )
 
@@ -778,6 +837,20 @@ fun LilyStationApp(
                         },
                         onFilesystemChanged = refreshAfterFsMutation,
                         onShowMessage = showMessage,
+                        trashCount = trashEntries.size,
+                        trashBytes = trashTotalBytes,
+                        onOpenTrash = { showTrashSheet = true },
+                        onMoveToTrash = { files ->
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) { TrashEngine.moveToTrash(files) }
+                                res.onSuccess { count ->
+                                    refreshAfterFsMutation()
+                                    showMessage("Moved $count item(s) to Recycle Bin")
+                                }.onFailure { err ->
+                                    showMessage("Move to Trash failed: ${err.message}")
+                                }
+                            }
+                        },
                         bottomBarPadding = bottomDockPadding,
                     )
 
@@ -977,12 +1050,32 @@ fun LilyStationApp(
         )
     }
 
-    // Delete Confirmation Dialog
+    // Delete Confirmation Dialog (supports safe 30-day Trash or Permanent Delete)
     deleteTargetFiles?.let { targets ->
         DeleteConfirmDialog(
             targets = targets,
             onDismiss = { deleteTargetFiles = null },
-            onConfirm = {
+            onMoveToTrash = {
+                deleteTargetFiles = null
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        TrashEngine.moveToTrash(targets)
+                    }
+                    result.onSuccess { count ->
+                        explorerSelectedPaths = emptySet()
+                        val deletedPaths = targets.map { it.absolutePath }.toSet()
+                        galleryState = galleryState?.let { (curItems, curIdx) ->
+                            val remaining = curItems.filterNot { it.file.absolutePath in deletedPaths }
+                            if (remaining.isEmpty()) null else remaining to curIdx.coerceIn(0, remaining.lastIndex)
+                        }
+                        refreshAfterFsMutation()
+                        showMessage("Moved $count item(s) to Recycle Bin (30d)")
+                    }.onFailure { err ->
+                        showMessage("Move to Trash failed: ${err.message}")
+                    }
+                }
+            },
+            onDeleteForever = {
                 deleteTargetFiles = null
                 scope.launch {
                     val result = withContext(Dispatchers.IO) {
@@ -1000,12 +1093,77 @@ fun LilyStationApp(
                             }
                         }
                         refreshAfterFsMutation()
-                        showMessage("Deleted $count item(s)")
+                        showMessage("Permanently deleted $count item(s)")
                     }.onFailure { err ->
                         showMessage("Delete failed: ${err.message}")
                     }
                 }
             },
+        )
+    }
+
+    batchRenameTargets?.let { targets ->
+        BatchRenameDialog(
+            targets = targets,
+            onDismiss = { batchRenameTargets = null },
+            onComplete = { count ->
+                batchRenameTargets = null
+                explorerSelectedPaths = emptySet()
+                refreshAfterFsMutation()
+                showMessage("Batch renamed $count item(s)")
+            },
+            onError = showMessage,
+        )
+    }
+
+    if (showTrashSheet) {
+        TrashManagerSheet(
+            entries = trashEntries,
+            onRestore = { entry ->
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) { TrashEngine.restore(listOf(entry)) }
+                    res.onSuccess {
+                        refreshAfterFsMutation()
+                        showMessage("Restored '${entry.originalName}'")
+                    }.onFailure { err ->
+                        showMessage("Restore failed: ${err.message}")
+                    }
+                }
+            },
+            onDeleteForever = { entry ->
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) { TrashEngine.deletePermanently(listOf(entry)) }
+                    res.onSuccess {
+                        refreshAfterFsMutation()
+                        showMessage("Deleted '${entry.originalName}' permanently")
+                    }.onFailure { err ->
+                        showMessage("Delete failed: ${err.message}")
+                    }
+                }
+            },
+            onEmptyTrash = {
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) { TrashEngine.emptyTrash() }
+                    res.onSuccess { count ->
+                        refreshAfterFsMutation()
+                        showMessage("Emptied $count item(s) from Recycle Bin")
+                    }.onFailure { err ->
+                        showMessage("Empty Trash failed: ${err.message}")
+                    }
+                }
+            },
+            onDismiss = { showTrashSheet = false },
+        )
+    }
+
+    if (showApkExtractorSheet) {
+        ApkExtractorSheet(
+            onExtracted = { outFile ->
+                refreshAfterFsMutation()
+                showMessage("Extracted APK: ${outFile.name}")
+            },
+            onError = showMessage,
+            onDismiss = { showApkExtractorSheet = false },
         )
     }
 
@@ -1134,7 +1292,8 @@ private fun RenameFileDialog(
 private fun DeleteConfirmDialog(
     targets: List<File>,
     onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
+    onMoveToTrash: () -> Unit,
+    onDeleteForever: () -> Unit,
 ) {
     val label = if (targets.size == 1) {
         "'${targets.first().name}'"
@@ -1143,23 +1302,22 @@ private fun DeleteConfirmDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Delete Permanently?") },
+        title = { Text("Remove $label?") },
         text = {
-            Text("Are you sure you want to delete $label? This action cannot be undone.")
+            Text("Move to Recycle Bin (recoverable for 30 days) or permanently erase now.")
         },
         confirmButton = {
-            Button(
-                onClick = onConfirm,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                ),
-            ) {
-                Text("Delete")
+            Button(onClick = onMoveToTrash) {
+                Text("Move to Trash")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+                TextButton(onClick = onDeleteForever) {
+                    Text("Erase Forever", color = MaterialTheme.colorScheme.error)
+                }
+            }
         },
     )
 }

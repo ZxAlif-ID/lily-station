@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.AlertDialog
@@ -63,13 +65,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.lilystation.app.engine.AppCleanerReport
+import com.lilystation.app.engine.AppMediaCleanerEngine
 import com.lilystation.app.engine.FileOpsEngine
+import com.lilystation.app.engine.SimilarPhotoEngine
 import com.lilystation.core.designsystem.component.AnimatedWavyProgressBar
 import com.lilystation.core.designsystem.component.EmptyStateCard
 import com.lilystation.core.designsystem.component.FileListRow
 import com.lilystation.core.designsystem.component.IconFilterChip
 import com.lilystation.core.model.ArchiveFormat
 import com.lilystation.core.model.DiscoveredFile
+import com.lilystation.core.model.FileCategory
 import com.lilystation.core.model.ScanRulesConfig
 import com.lilystation.core.model.StorageScanResult
 import kotlinx.coroutines.Dispatchers
@@ -103,6 +109,10 @@ fun BackupArchiveScreen(
     onRequestExtract: (File, File) -> Unit,
     onFilesystemChanged: () -> Unit,
     onShowMessage: (String) -> Unit,
+    trashCount: Int = 0,
+    trashBytes: Long = 0L,
+    onOpenTrash: () -> Unit = {},
+    onMoveToTrash: (List<File>) -> Unit = {},
     bottomBarPadding: Dp = 0.dp,
 ) {
     val scope = rememberCoroutineScope()
@@ -122,6 +132,15 @@ fun BackupArchiveScreen(
         mutableStateOf<List<List<DiscoveredFile>>?>(null)
     }
     var confirmCleanDupes by remember { mutableStateOf(false) }
+
+    var isScanningSimilar by remember { mutableStateOf(false) }
+    var similarProgress by remember { mutableStateOf(0 to 0) }
+    var similarGroups by remember(scanResult?.scannedAtMs) {
+        mutableStateOf<List<List<DiscoveredFile>>?>(null)
+    }
+
+    var isScanningAppCleaner by remember { mutableStateOf(false) }
+    var appCleanerReport by remember { mutableStateOf<AppCleanerReport?>(null) }
 
     val junkFiles = scanResult?.junkFiles.orEmpty()
     val junkBytes = remember(junkFiles) { junkFiles.sumOf { it.sizeBytes } }
@@ -556,7 +575,271 @@ fun BackupArchiveScreen(
             }
         }
 
-        // 4. Large Files Review
+        // 4. Recycle Bin (30-Day Local Trash), Similar Photo Finder (dHash), & App Media Cleaner
+        item {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = MaterialTheme.shapes.extraLarge,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Recycle Bin (30-Day Retention)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (trashCount == 0) {
+                                "Trash is empty"
+                            } else {
+                                "$trashCount item(s) · ${formatBytes(trashBytes)} recoverable"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    FilledTonalButton(onClick = onOpenTrash) {
+                        Text("Manage")
+                    }
+                }
+            }
+        }
+
+        item {
+            val groups = similarGroups
+            val redundantSimilar = remember(groups) { groups?.flatMap { it.drop(1) }.orEmpty() }
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = MaterialTheme.shapes.extraLarge,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhotoLibrary,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Similar Photo Finder (dHash 64-bit)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = when {
+                                    isScanningSimilar -> "Hashing photos (${similarProgress.first}/${similarProgress.second})..."
+                                    groups == null -> "Detect burst shots and near-duplicate photos locally"
+                                    groups.isEmpty() -> "No visually similar photo groups found"
+                                    else -> "${groups.size} similar group(s) · ${redundantSimilar.size} extra shots"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    if (isScanningSimilar) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        FilledTonalButton(
+                            enabled = hasStorageAccess && !isScanningSimilar,
+                            onClick = {
+                                val photos = scanResult?.mediaFiles
+                                    ?.filter { it.category == FileCategory.IMAGES }
+                                    .orEmpty()
+                                if (photos.size < 2) {
+                                    onShowMessage("Need at least 2 indexed photos to compare")
+                                    return@FilledTonalButton
+                                }
+                                isScanningSimilar = true
+                                similarProgress = 0 to photos.size.coerceAtMost(500)
+                                scope.launch {
+                                    val found = withContext(Dispatchers.Default) {
+                                        SimilarPhotoEngine.findSimilarGroups(photos) { done, total ->
+                                            similarProgress = done to total
+                                        }
+                                    }
+                                    similarGroups = found
+                                    isScanningSimilar = false
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(if (groups == null) "Scan Similar" else "Re-scan")
+                        }
+
+                        if (redundantSimilar.isNotEmpty()) {
+                            Button(
+                                onClick = {
+                                    val files = redundantSimilar.map { File(it.path) }.filter { it.exists() }
+                                    if (files.isNotEmpty()) onMoveToTrash(files)
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Trash Extras (${redundantSimilar.size})")
+                            }
+                        }
+                    }
+
+                    if (!groups.isNullOrEmpty()) {
+                        groups.take(6).forEach { group ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = MaterialTheme.shapes.medium,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = "${group.size} visually similar photos",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    group.forEachIndexed { idx, photo ->
+                                        val f = remember(photo.path) { File(photo.path) }
+                                        val colorScheme = MaterialTheme.colorScheme
+                                        FileListRow(
+                                            title = if (idx == 0) "[Best] ${photo.fileName}" else "[Extra] ${photo.fileName}",
+                                            subtitle = photo.relativePath,
+                                            trailingMeta = formatBytes(photo.sizeBytes),
+                                            icon = categoryIcon(photo.category),
+                                            iconTint = categoryTint(photo.category, colorScheme),
+                                            thumbnail = thumbnailSlotFor(f, lastModifiedMs = photo.lastModifiedMs, targetPx = 128),
+                                            onClick = { onPreviewFile(f) },
+                                            onLongClick = { onShowDetails(f) },
+                                            onMoreClick = { onShowDetails(f) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            val report = appCleanerReport
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = MaterialTheme.shapes.extraLarge,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CleaningServices,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "App Media & Empty Folder Cleaner",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = when {
+                                    isScanningAppCleaner -> "Checking WhatsApp/Telegram Sent & empty folders..."
+                                    report == null -> "Clean Sent media caches and empty folders safely"
+                                    else -> "${report.buckets.size} app cache(s) (${formatBytes(report.totalReclaimableBytes)}) • ${report.emptyDirs.size} empty dir(s)"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    if (isScanningAppCleaner) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        FilledTonalButton(
+                            enabled = hasStorageAccess && !isScanningAppCleaner,
+                            onClick = {
+                                isScanningAppCleaner = true
+                                scope.launch {
+                                    val r = withContext(Dispatchers.IO) { AppMediaCleanerEngine.scan() }
+                                    appCleanerReport = r
+                                    isScanningAppCleaner = false
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(if (report == null) "Scan App Cache" else "Re-scan")
+                        }
+
+                        if (report != null && (report.buckets.isNotEmpty() || report.emptyDirs.isNotEmpty())) {
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        val sentFiles = report.buckets.flatMap { it.files }
+                                        val emptyDirs = report.emptyDirs
+                                        val freed = withContext(Dispatchers.IO) {
+                                            var count = 0
+                                            sentFiles.forEach { if (it.exists() && it.delete()) count++ }
+                                            emptyDirs.forEach { if (it.exists() && it.list().isNullOrEmpty() && it.delete()) count++ }
+                                            count
+                                        }
+                                        appCleanerReport = AppCleanerReport(emptyList(), emptyList(), 0L)
+                                        onShowMessage("Cleaned $freed app media / empty dir items")
+                                        onFilesystemChanged()
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Clean Safe Items")
+                            }
+                        }
+                    }
+
+                    report?.buckets?.forEach { bucket ->
+                        Text(
+                            text = "• ${bucket.label}: ${bucket.files.size} files (${formatBytes(bucket.totalBytes)})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. Large Files Review
         item {
             Text(
                 text = "Large Files (${largeFiles.size})",

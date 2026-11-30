@@ -26,7 +26,9 @@ import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FilterAltOff
 import androidx.compose.material.icons.rounded.Folder
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PermMedia
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lilystation.app.R
+import com.lilystation.app.engine.StorageTreemapBuilder
 import com.lilystation.app.preview.ThumbnailCache
 import com.lilystation.core.designsystem.component.EmptyStateCard
 import com.lilystation.core.designsystem.component.FileListRow
@@ -98,6 +102,12 @@ fun HomeScreen(
     onNavigateVault: () -> Unit,
     onPreviewFile: (File) -> Unit,
     onShowDetails: (File) -> Unit,
+    pinnedFolders: List<String> = emptyList(),
+    trashCount: Int = 0,
+    trashBytes: Long = 0L,
+    onUnpinFolder: (String) -> Unit = {},
+    onOpenTrash: () -> Unit = {},
+    onOpenApkExtractor: () -> Unit = {},
     bottomBarPadding: Dp = 0.dp,
 ) {
     var apkSheetOpen by remember { mutableStateOf(false) }
@@ -278,6 +288,28 @@ fun HomeScreen(
                     modifier = Modifier.weight(1f),
                 )
             }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SmartToolQuickCard(
+                    title = "Recycle Bin",
+                    metric = if (trashCount == 0) "Empty" else "$trashCount (${formatBytes(trashBytes)})",
+                    icon = Icons.Rounded.DeleteOutline,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    onClick = onOpenTrash,
+                    modifier = Modifier.weight(1f),
+                )
+                SmartToolQuickCard(
+                    title = "APK Extractor",
+                    metric = "Backup installed",
+                    icon = Icons.Rounded.InstallMobile,
+                    tint = MaterialTheme.colorScheme.primary,
+                    onClick = onOpenApkExtractor,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
 
         item {
@@ -323,6 +355,63 @@ fun HomeScreen(
                     label = "APKs (${counts[FileCategory.APKS] ?: 0})",
                     icon = Icons.Rounded.InstallMobile,
                     onClick = { apkSheetOpen = true },
+                )
+            }
+        }
+
+        if (pinnedFolders.isNotEmpty()) {
+            item(key = "pinnedFoldersSection") {
+                Text(
+                    text = "Pinned Folders",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    pinnedFolders.forEach { path ->
+                        val folderName = File(path).name.ifEmpty { "Internal" }
+                        Surface(
+                            onClick = { onNavigateFiles(path) },
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            shape = CircleShape,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, top = 7.dp, bottom = 7.dp, end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(Icons.Rounded.PushPin, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Text(folderName, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                                Surface(
+                                    onClick = { onUnpinFolder(path) },
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.4f),
+                                    shape = CircleShape,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "Unpin $folderName",
+                                        modifier = Modifier.padding(3.dp).size(12.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val treemapNodes = remember(scanResult) { StorageTreemapBuilder.build(scanResult) }
+        if (treemapNodes.isNotEmpty()) {
+            item(key = "storageTreemapSection") {
+                StorageTreemapCard(
+                    nodes = treemapNodes,
+                    onOpenFolder = { folderPath -> onNavigateFiles(folderPath) },
                 )
             }
         }

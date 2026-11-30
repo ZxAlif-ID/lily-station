@@ -15,8 +15,10 @@ import android.widget.ImageView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -43,6 +45,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -118,6 +121,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -160,6 +164,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 @Immutable
@@ -262,7 +267,34 @@ fun MediaGalleryViewer(
         }
     }
 
-    BackHandler(onBack = onDismiss)
+    // Smooth entry/exit + flagship Recent-Apps / one-finger 2D flick dismiss
+    val entryScale = remember { Animatable(0.94f) }
+    val entryAlpha = remember { Animatable(0f) }
+    val dismissOffsetX = remember { Animatable(0f) }
+    val dismissOffsetY = remember { Animatable(0f) }
+    val dismissScaleExtra = remember { Animatable(1f) }
+    val dismissAlpha = remember { Animatable(1f) }
+    var isClosing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        launch { entryScale.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = 480f)) }
+        launch { entryAlpha.animateTo(1f, tween(160)) }
+    }
+
+    val animateCloseAndDismiss: () -> Unit = {
+        if (!isClosing) {
+            isClosing = true
+            scope.launch {
+                val scaleJob = launch { dismissScaleExtra.animateTo(0.88f, tween(150, easing = FastOutLinearInEasing)) }
+                val alphaJob = launch { dismissAlpha.animateTo(0f, tween(150, easing = FastOutLinearInEasing)) }
+                scaleJob.join()
+                alphaJob.join()
+                onDismiss()
+            }
+        }
+    }
+
+    BackHandler(onBack = animateCloseAndDismiss)
 
     var activeFileSize by remember(currentItem.file.absolutePath) {
         mutableLongStateOf(currentItem.sizeBytes)
@@ -292,11 +324,13 @@ fun MediaGalleryViewer(
         }
     }
 
-    // Interruptible swipe-down-to-dismiss spring state
-    val dismissOffsetY = remember { Animatable(0f) }
-    val dragProgress = (abs(dismissOffsetY.value) / 520f).coerceIn(0f, 1f)
-    val backdropAlpha = (1f - dragProgress * 0.72f).coerceIn(0.25f, 1f)
-    val contentScale = 1f - dragProgress * 0.14f
+    val dragDist = hypot(dismissOffsetX.value, dismissOffsetY.value)
+    val dragProgress = (dragDist / 480f).coerceIn(0f, 1f)
+    val isDismissDragging = dragProgress > 0.01f
+    val backdropAlpha = ((1f - dragProgress * 0.92f) * dismissAlpha.value * entryAlpha.value).coerceIn(0f, 1f)
+    val cardScale = ((1f - dragProgress * 0.28f).coerceIn(0.68f, 1f) * entryScale.value * dismissScaleExtra.value)
+    val cardCornerDp = (dragProgress * 28f).dp
+    val chromeDragAlpha = ((1f - dragProgress * 4.5f) * dismissAlpha.value * entryAlpha.value).coerceIn(0f, 1f)
 
     val latestIsCurrentZoomed by rememberUpdatedState(isCurrentZoomed)
     val latestIsVideoScrubbing by rememberUpdatedState(isVideoScrubbing)
@@ -323,15 +357,22 @@ fun MediaGalleryViewer(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
+                    translationX = dismissOffsetX.value
                     translationY = dismissOffsetY.value
-                    scaleX = contentScale
-                    scaleY = contentScale
+                    scaleX = cardScale
+                    scaleY = cardScale
+                    alpha = dismissAlpha.value * entryAlpha.value
                 }
+                .clip(RoundedCornerShape(cardCornerDp))
                 .pointerInput(Unit) {
                     val touchSlop = viewConfiguration.touchSlop
+                    val dismissThresholdPx = 135.dp.toPx()
+                    val velocityTracker = VelocityTracker()
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val pointerId = down.id
+                        velocityTracker.resetTracking()
+                        velocityTracker.addPosition(down.uptimeMillis, down.position)
                         var totalDx = 0f
                         var totalDy = 0f
                         var verticalLocked = false
@@ -339,7 +380,7 @@ fun MediaGalleryViewer(
 
                         while (true) {
                             val event = awaitPointerEvent()
-                            if (latestIsCurrentZoomed || latestIsVideoScrubbing || latestIsVideoLocked || event.changes.count { it.pressed } > 1) {
+                            if (isClosing || latestIsCurrentZoomed || latestIsVideoScrubbing || latestIsVideoLocked || event.changes.count { it.pressed } > 1) {
                                 aborted = true
                                 break
                             }
@@ -350,6 +391,7 @@ fun MediaGalleryViewer(
                                 break
                             }
 
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
                             val delta = change.position - change.previousPosition
                             totalDx += delta.x
                             totalDy += delta.y
@@ -359,34 +401,50 @@ fun MediaGalleryViewer(
                                     aborted = true
                                     break
                                 }
-                                if (abs(totalDy) > touchSlop * 1.3f && abs(totalDy) > abs(totalDx) * 1.6f) {
+                                if (abs(totalDy) > touchSlop * 1.15f && abs(totalDy) > abs(totalDx) * 1.35f) {
                                     verticalLocked = true
-                                    scope.launch { dismissOffsetY.stop() }
+                                    scope.launch {
+                                        dismissOffsetX.stop()
+                                        dismissOffsetY.stop()
+                                    }
                                 }
                             }
 
-                            if (verticalLocked && delta.y != 0f) {
+                            if (verticalLocked && (delta.x != 0f || delta.y != 0f)) {
                                 change.consume()
                                 scope.launch {
-                                    val next = (dismissOffsetY.value + delta.y).coerceIn(-680f, 680f)
-                                    dismissOffsetY.snapTo(next)
+                                    dismissOffsetX.snapTo((dismissOffsetX.value + delta.x * 0.78f).coerceIn(-520f, 520f))
+                                    dismissOffsetY.snapTo((dismissOffsetY.value + delta.y).coerceIn(-760f, 760f))
                                 }
                             }
                         }
 
-                        if (verticalLocked && !aborted) {
-                            scope.launch {
-                                if (abs(dismissOffsetY.value) > 165f) {
-                                    val target = if (dismissOffsetY.value >= 0f) 900f else -900f
-                                    dismissOffsetY.animateTo(target, LilyMotion.SpatialSpring)
-                                    onDismiss()
-                                } else {
-                                    dismissOffsetY.animateTo(0f, LilyMotion.SpatialSpring)
-                                }
+                        val velY = runCatching { velocityTracker.calculateVelocity().y }.getOrDefault(0f)
+                        val shouldDismiss = verticalLocked && !aborted && (
+                            abs(dismissOffsetY.value) > dismissThresholdPx || abs(velY) > 850f
+                        )
+                        if (shouldDismiss && !isClosing) {
+                            isClosing = true
+                            val dir = when {
+                                abs(velY) > 250f -> if (velY >= 0f) 1f else -1f
+                                dismissOffsetY.value >= 0f -> 1f
+                                else -> -1f
                             }
-                        } else if (dismissOffsetY.value != 0f) {
                             scope.launch {
-                                dismissOffsetY.animateTo(0f, LilyMotion.SpatialSpring)
+                                val targetY = dismissOffsetY.value + dir * 420f
+                                val yJob = launch { dismissOffsetY.animateTo(targetY, tween(175, easing = FastOutLinearInEasing)) }
+                                val sJob = launch { dismissScaleExtra.animateTo(0.76f, tween(175, easing = FastOutLinearInEasing)) }
+                                val aJob = launch { dismissAlpha.animateTo(0f, tween(165, easing = FastOutLinearInEasing)) }
+                                yJob.join()
+                                sJob.join()
+                                aJob.join()
+                                onDismiss()
+                            }
+                        } else if (!isClosing && (dismissOffsetX.value != 0f || dismissOffsetY.value != 0f)) {
+                            scope.launch {
+                                val resetSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 520f)
+                                launch { dismissOffsetX.animateTo(0f, resetSpring) }
+                                launch { dismissOffsetY.animateTo(0f, resetSpring) }
                             }
                         }
                     }
@@ -395,7 +453,7 @@ fun MediaGalleryViewer(
             HorizontalPager(
                 state = pagerState,
                 beyondViewportPageCount = 1,
-                userScrollEnabled = !isCurrentZoomed && !isVideoScrubbing && !isVideoLocked,
+                userScrollEnabled = !isCurrentZoomed && !isVideoScrubbing && !isVideoLocked && !isDismissDragging,
                 key = { idx -> items[idx].file.absolutePath },
                 modifier = Modifier.fillMaxSize(),
             ) { pageIndex ->
@@ -411,6 +469,7 @@ fun MediaGalleryViewer(
                         contentUri = item.contentUri,
                         isActivePage = isActivePage,
                         chromeVisible = chromeVisible,
+                        isDismissDragging = isDismissDragging,
                         isLocked = isVideoLocked,
                         onSetLocked = { locked ->
                             if (isActivePage) isVideoLocked = locked
@@ -453,12 +512,14 @@ fun MediaGalleryViewer(
             }
         }
 
-        // Unified translucent Top Bar
+        // Unified translucent Top Bar (fades immediately during dismiss drag so nothing overlaps screens below)
         androidx.compose.animation.AnimatedVisibility(
-            visible = chromeVisible && (!currentIsVideo || !isVideoLocked),
+            visible = chromeVisible && (!currentIsVideo || !isVideoLocked) && !isDismissDragging,
             enter = fadeIn(LilyMotion.EffectsSpring),
             exit = fadeOut(LilyMotion.EffectsSpring),
-            modifier = Modifier.align(Alignment.TopCenter),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .graphicsLayer { alpha = chromeDragAlpha },
         ) {
             Box(
                 modifier = Modifier
@@ -479,7 +540,7 @@ fun MediaGalleryViewer(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onDismiss) {
+                    IconButton(onClick = animateCloseAndDismiss) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Close viewer",
@@ -551,10 +612,12 @@ fun MediaGalleryViewer(
 
         // Photo-only centered floating pill action dock
         androidx.compose.animation.AnimatedVisibility(
-            visible = chromeVisible && !currentIsVideo,
+            visible = chromeVisible && !currentIsVideo && !isDismissDragging,
             enter = fadeIn(LilyMotion.EffectsSpring),
             exit = fadeOut(LilyMotion.EffectsSpring),
-            modifier = Modifier.align(Alignment.BottomCenter),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .graphicsLayer { alpha = chromeDragAlpha },
         ) {
             Box(
                 modifier = Modifier
@@ -982,6 +1045,7 @@ fun InAppVideoPlayerPane(
     contentUri: Uri?,
     isActivePage: Boolean,
     chromeVisible: Boolean,
+    isDismissDragging: Boolean = false,
     isLocked: Boolean = false,
     onSetLocked: (Boolean) -> Unit = {},
     onSetChromeVisible: (Boolean) -> Unit,
@@ -1022,9 +1086,12 @@ fun InAppVideoPlayerPane(
     var paneSize by remember { mutableStateOf(IntSize.Zero) }
     var interactionNonce by remember { mutableIntStateOf(0) }
 
-    // Left / right cumulative seek feedback
+    // Cumulative seek feedback (separate display label prevents +0s glitch during fade-out)
     var seekFeedbackDir by remember { mutableIntStateOf(0) }
     var seekAccumSec by remember { mutableIntStateOf(0) }
+    var seekPopupVisible by remember { mutableStateOf(false) }
+    var lastSeekDir by remember { mutableIntStateOf(0) }
+    var lastSeekLabel by remember { mutableStateOf("") }
     var seekResetJob by remember { mutableStateOf<Job?>(null) }
 
     var edgeHudState by remember { mutableStateOf<Pair<EdgeDragKind, Int>?>(null) }
@@ -1204,11 +1271,16 @@ fun InAppVideoPlayerPane(
 
             val dir = if (deltaMs < 0L) -1 else 1
             val deltaSec = (abs(deltaMs) / 1000L).toInt().coerceAtLeast(1)
-            seekAccumSec = if (seekFeedbackDir == dir) seekAccumSec + deltaSec else deltaSec
+            val totalSec = if (seekFeedbackDir == dir) seekAccumSec + deltaSec else deltaSec
+            seekAccumSec = totalSec
             seekFeedbackDir = dir
+            lastSeekDir = dir
+            lastSeekLabel = if (dir < 0) "« -${totalSec}s" else "+${totalSec}s »"
+            seekPopupVisible = true
             seekResetJob?.cancel()
             seekResetJob = scope.launch {
                 delay(800L)
+                seekPopupVisible = false
                 seekFeedbackDir = 0
                 seekAccumSec = 0
             }
@@ -1269,7 +1341,7 @@ fun InAppVideoPlayerPane(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(if (isDismissDragging) Color.Transparent else Color.Black)
             .onSizeChanged { paneSize = it },
         contentAlignment = Alignment.Center,
     ) {
@@ -1554,8 +1626,8 @@ fun InAppVideoPlayerPane(
         }
 
         // Dead-centered floating Play / Pause / +/-10s overlay
-        AnimatedVisibility(
-            visible = chromeVisible && !isLocked && playbackError == null && player != null && !isBuffering && edgeHudState == null,
+        androidx.compose.animation.AnimatedVisibility(
+            visible = chromeVisible && !isLocked && !isDismissDragging && playbackError == null && player != null && !isBuffering && edgeHudState == null,
             enter = fadeIn(LilyMotion.EffectsSpring),
             exit = fadeOut(LilyMotion.EffectsSpring),
             modifier = Modifier.align(Alignment.Center),
@@ -1617,14 +1689,14 @@ fun InAppVideoPlayerPane(
             }
         }
 
-        // Cumulative double-tap / seek indicator rendered ABOVE center controls on Left/Right side
-        AnimatedVisibility(
-            visible = seekFeedbackDir != 0 && seekAccumSec > 0 && edgeHudState == null,
+        // Cumulative double-tap / seek indicator floating cleanly above center controls
+        androidx.compose.animation.AnimatedVisibility(
+            visible = seekPopupVisible && lastSeekLabel.isNotEmpty() && edgeHudState == null && !isDismissDragging,
             enter = fadeIn(LilyMotion.EffectsSpring) + scaleIn(LilyMotion.TactileSpring),
             exit = fadeOut(LilyMotion.EffectsSpring) + scaleOut(LilyMotion.TactileSpring),
             modifier = Modifier
-                .align(if (seekFeedbackDir < 0) Alignment.CenterStart else Alignment.CenterEnd)
-                .padding(horizontal = 28.dp),
+                .align(Alignment.Center)
+                .offset(x = if (lastSeekDir < 0) (-52).dp else 52.dp, y = (-76).dp),
         ) {
             Surface(
                 color = Color.Black.copy(alpha = 0.78f),
@@ -1633,17 +1705,17 @@ fun InAppVideoPlayerPane(
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
             ) {
                 Text(
-                    text = if (seekFeedbackDir < 0) "-${seekAccumSec}s" else "+${seekAccumSec}s",
+                    text = lastSeekLabel,
                     style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
                 )
             }
         }
 
         // Floating Lock-Screen unlock pill
-        AnimatedVisibility(
-            visible = isLocked && showUnlockPill,
+        androidx.compose.animation.AnimatedVisibility(
+            visible = isLocked && showUnlockPill && !isDismissDragging,
             enter = fadeIn(LilyMotion.EffectsSpring) + scaleIn(LilyMotion.TactileSpring),
             exit = fadeOut(LilyMotion.EffectsSpring) + scaleOut(LilyMotion.TactileSpring),
             modifier = Modifier
@@ -1678,8 +1750,8 @@ fun InAppVideoPlayerPane(
         }
 
         // Unified bottom HUD (scrubber + timestamps + fixed 1-row 6-action bar + overflow menu)
-        AnimatedVisibility(
-            visible = chromeVisible && !isLocked && playbackError == null && player != null,
+        androidx.compose.animation.AnimatedVisibility(
+            visible = chromeVisible && !isLocked && !isDismissDragging && playbackError == null && player != null,
             enter = fadeIn(LilyMotion.EffectsSpring),
             exit = fadeOut(LilyMotion.EffectsSpring),
             modifier = Modifier.align(Alignment.BottomCenter),

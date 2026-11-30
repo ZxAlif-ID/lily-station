@@ -46,19 +46,17 @@ Android storage quickly fragments across social downloads, camera rolls, documen
 
 | Tab | Focus | Capabilities |
 |---|---|---|
-| **Home** | Overview & Banner | • **Lily Station** chibi hero banner (customizable via **Appearance & Theme** with custom gallery art)<br>• Redesigned `StorageOverviewCard` with real device capacity (`StatFs`), animated 3-segment bar (*Media*, *Archive*, *Vault*), and inline scan indicator<br>• 4 clickable status cards + **Smart Clean & Tools** row (*Large Files*, *Duplicates*, *Junk Cache*) + quick categories & discovered folders |
-| **Files** | Full File Manager | • Full internal storage directory browser with quick-jump chips, scrollable breadcrumbs, local filter search, and directory-up `BackHandler`<br>• Real async thumbnails (`ThumbnailCache` for images, videos, PDF page 0, and APK icons)<br>• Sorting (`Name`, `Size`, `Date`, `Type`), List/Grid toggle, Show Hidden, multi-select (`SelectionActionBar`), Copy/Move (*sticky Paste Here*), Rename, Create Folder, Share (`FileProvider`), Extract, and Delete |
-| **Media** | Unified Media Hub | • Aggregates videos, photos, and audio across folders without moving original files<br>• Real-time search + category, platform, and `@creator` / `#tag` filters<br>• Grid/List toggle with async thumbnails, tap to preview, long-press for details & checksums |
-| **Backup** | Archives & Cleaner | • Material 3 animated wavy scan bar + large files review (`largeFiles`)<br>• **Real Archive Engine:** Zip-Slip-safe compression & extraction for **TAR.ZST** (`zstd-jni`), **7Z LZMA2** (`commons-compress`), **ZIP AES-256** (`zip4j`), **TAR.XZ**, plus inspect/extract for **TAR.GZ / TGZ / TAR.BZ2 / TAR**<br>• **Smart Junk Cleaner** (0-byte/temp/cache) & 2-stage **Duplicate Finder (SHA-256)** + dynamic scan rules |
-| **Vault** | Docs & Security | • Auto-indexed vault items, documents, and configuration backups (`INSTANT_VAULT`)<br>• **Biometric Vault Lock:** optional device biometric/PIN gate (`BiometricPrompt`)<br>• **Credentials Guard:** expandable alert card for sensitive files (`cookies.txt`, `*apikey*`, `.pem`, `.key`) with built-in preview & MD5/SHA-256 verification |
+| **Home** | Overview & Quick Tools | • Custom **Lily Station** hero banner<br>• Live `StorageOverviewCard` (`StatFs`), **Interactive Storage Treemap**, **Pinned Folders**, and quick cards for **Recycle Bin** & **APK Extractor** |
+| **Files** | Full File Manager | • Full internal browser with quick-jumps, breadcrumbs, pin-to-Home, sorting (`Name`, `Size`, `Newest`/`Oldest`, `Type`), Grid/List toggle, Show Hidden<br>• Multi-select (`SelectionActionBar`) for Copy/Move (*sticky Paste Here*), Rename & **Batch Rename**, Compress, Share, Move to Trash (30d) |
+| **Media** | Unified Media Hub | • Unified cross-folder photos, videos & audio; 2-bar header + **Filter & Sort Sheet** + `2x`/`3x`/`4x`/`List` density cycler + *Fast-Scroll Rail* (`MMM yyyy`)<br>• Long-press multi-select to **Copy / Move to `Files`**, **Batch Rename**, **Compress**, **Share**, or **Trash** |
+| **Backup** | Archives & Storage Intel | • **Real Archive Engine:** Zip-Slip-safe **TAR.ZST** (`zstd-jni`), **7Z LZMA2**, **ZIP AES-256**, **TAR.XZ**, **TAR.GZ/BZ2**<br>• **Recycle Bin (30d)**, **Similar Photo Finder (`dHash` 64-bit)**, **Duplicate Finder (SHA-256)**, **App Media & Empty Folder Cleaner**, & scan rules |
+| **Vault** | Docs & Security | • Auto-indexed vault items, docs, & sensitive files (`INSTANT_VAULT`)<br>• **Biometric Vault Lock** (`BiometricPrompt`) + **Credentials Guard** with MD5/SHA-256 verification |
 
-### Built-in Previews & File Details (`MediaGalleryViewer` & `FilePreviewDialog`)
-- **Photo & Video Gallery (`MediaGalleryViewer`):** swipe seamlessly across photos & videos in the same folder/filter, pinch/double-tap spring zoom, swipe-down dismiss, and built-in **Media3 ExoPlayer** video playback with `±10s` seek, double-tap scrubbing, `0.5x`–`2x` speed, repeat loop, and slim progress scrubber.
-- **Audio:** built-in `MediaPlayer` controls with Play/Pause, seek slider, and ±10s skip.
-- **PDF:** multi-page `PdfRenderer` viewer with page controls and pinch-to-zoom.
-- **Text & Code:** async reader up to 512 KB (`.md`, `.json`, `.kt`, `.py`, `.log`, `.yaml`, etc.) with *Copy All*.
-- **Archives & APKs:** archive entry browser with password unlock + *Extract…*, plus APK icon, version, SDK info, SHA-256, and **Install APK**.
-- **Details Sheet (`FileDetailsSheet`):** async folder sizing, R/W permissions, and streaming **MD5 + SHA-256** (`ChecksumEngine`) with one-tap copy.
+### Built-in Previews, Diagnostics & Liquid Glass UI
+- **Gallery Pro Viewer (`MediaGalleryViewer`):** `ImageDecoder` (Display P3, EXIF, animated GIF/WebP, Ultra HDR Gainmap Android 14+), 1:1 `BitmapRegionDecoder` tile zoom (`1x`–`8x`), 1-tap EXIF/GPS Clean Share, and Recent-Apps style 2D velocity flick dismiss.
+- **Media3 Video Player & Editor:** Portrait <-> Landscape fullscreen (`Auto-Fit`), Hold-to-2x speed, *Lock Screen*, auto-resume (`>= 2m` clips), silent 4-corner glass screenshot shutter + *Frame Capture PNG*, and **Lossless Quick Trim / Mute** (`MediaMuxer`).
+- **Unified Audio, PDF, Code, APK & Diagnostics:** Shared Media3 **`ExoPlayer`** audio engine synced with **Persistent Mini Audio Bar**, `PdfRenderer`, APK inspector + **Dump Diagnostic Log** (`/sdcard/Lily/`).
+- **Liquid Glass Dock:** ColorOS 17 / iOS translucent sliding glass pill navigation with elastic spring physics and thumb-drag switching.
 
 ---
 

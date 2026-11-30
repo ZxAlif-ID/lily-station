@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -436,6 +437,39 @@ fun FileGridTile(
                         }
                     }
                 }
+
+                // Compact selection indicator (top-end)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = selectionMode || selected,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp),
+                    enter = fadeIn() + scaleIn(),
+                    exit = fadeOut() + scaleOut(),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                    }
+                }
             }
         } else {
             Column(
@@ -568,6 +602,7 @@ fun SelectionActionBar(
     onShare: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
+    onBatchRename: (() -> Unit)? = null,
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -590,10 +625,13 @@ fun SelectionActionBar(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 4.dp),
             )
             ActionBarIcon(Icons.Rounded.ContentCopy, "Copy", onCopy)
             ActionBarIcon(Icons.Rounded.ContentCut, "Move", onMove)
+            if (onBatchRename != null) {
+                ActionBarIcon(Icons.Rounded.DriveFileRenameOutline, "Batch rename", onBatchRename)
+            }
             ActionBarIcon(Icons.Rounded.Archive, "Compress", onCompress)
             ActionBarIcon(Icons.Rounded.Share, "Share", onShare)
             ActionBarIcon(Icons.Rounded.Delete, "Delete", onDelete, tint = MaterialTheme.colorScheme.error)

@@ -21,8 +21,8 @@ android {
         applicationId = "com.lilystation.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.4.0-alpha.3"
+        versionCode = 10
+        versionName = "0.4.0-alpha.4"
         resourceConfigurations += listOf("en", "in")
     }
 

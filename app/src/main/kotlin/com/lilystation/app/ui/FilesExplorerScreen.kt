@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
@@ -120,6 +121,9 @@ fun FilesExplorerScreen(
     onSetClipboard: (FileClipboardState?) -> Unit,
     onPasteHere: (FileClipboardState, File) -> Unit,
     onShowMessage: (String) -> Unit,
+    isPinned: Boolean = false,
+    onTogglePinDir: (File) -> Unit = {},
+    onRequestBatchRename: (List<File>) -> Unit = {},
     bottomBarPadding: Dp = 0.dp,
 ) {
     val context = LocalContext.current
@@ -412,6 +416,18 @@ fun FilesExplorerScreen(
 
             Spacer(Modifier.weight(1f))
 
+            IconButton(
+                onClick = { onTogglePinDir(currentDir) },
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PushPin,
+                    contentDescription = if (isPinned) "Unpin folder" else "Pin folder to Home",
+                    tint = if (isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+
             if (entries.isNotEmpty()) {
                 IconButton(
                     onClick = {
@@ -516,6 +532,11 @@ fun FilesExplorerScreen(
                         onSetClipboard(FileClipboardState(selectedFiles, isMove = true))
                         onSelectedPathsChange(emptySet())
                         onShowMessage("Ready to move ${selectedFiles.size} item(s) — open destination folder and tap Paste Here")
+                    }
+                },
+                onBatchRename = {
+                    if (selectedFiles.isNotEmpty()) {
+                        onRequestBatchRename(selectedFiles)
                     }
                 },
                 onCompress = {
@@ -819,5 +840,6 @@ private fun sortLabel(order: FileSortOrder): String = when (order) {
     FileSortOrder.SIZE_DESC -> "Largest"
     FileSortOrder.SIZE_ASC -> "Smallest"
     FileSortOrder.DATE_DESC -> "Newest"
+    FileSortOrder.DATE_ASC -> "Oldest"
     FileSortOrder.TYPE_ASC -> "Type"
 }

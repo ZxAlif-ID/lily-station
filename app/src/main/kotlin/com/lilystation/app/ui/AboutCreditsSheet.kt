@@ -57,7 +57,7 @@ fun AboutCreditsSheet(
         runCatching {
             @Suppress("DEPRECATION")
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: "0.4.0-alpha.3"
+        }.getOrNull() ?: "0.4.0-alpha.4"
     }
 
     ModalBottomSheet(

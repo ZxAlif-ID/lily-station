@@ -1,10 +1,13 @@
 package com.lilystation.app.ui
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -52,6 +55,7 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -91,6 +95,7 @@ import com.lilystation.core.designsystem.component.EmptyStateCard
 import com.lilystation.core.designsystem.component.FileGridTile
 import com.lilystation.core.designsystem.component.FileListRow
 import com.lilystation.core.designsystem.component.IconFilterChip
+import com.lilystation.core.designsystem.component.SelectionActionBar
 import com.lilystation.core.designsystem.theme.LilyMotion
 import com.lilystation.core.model.FileCategory
 import com.lilystation.core.model.MediaPlatform
@@ -144,6 +149,12 @@ fun MediaScreen(
     onPreviewFile: (File) -> Unit,
     onOpenGallery: (List<GalleryMediaItem>, Int) -> Unit,
     onShowDetails: (File) -> Unit,
+    onCopyFiles: (List<File>) -> Unit = {},
+    onMoveFiles: (List<File>) -> Unit = {},
+    onCompressFiles: (List<File>) -> Unit = {},
+    onBatchRenameFiles: (List<File>) -> Unit = {},
+    onShareFiles: (List<File>) -> Unit = {},
+    onDeleteFiles: (List<File>) -> Unit = {},
     bottomBarPadding: Dp = 0.dp,
 ) {
     val scope = rememberCoroutineScope()
@@ -154,6 +165,16 @@ fun MediaScreen(
     var sortOrder by remember { mutableStateOf(MediaSortOrder.NEWEST) }
     var layoutMode by remember { mutableStateOf(MediaLayoutMode.GRID_3) }
     var filterSheetOpen by remember { mutableStateOf(false) }
+    var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    val selectionMode = selectedPaths.isNotEmpty()
+    BackHandler(enabled = selectionMode) {
+        selectedPaths = emptySet()
+    }
+
+    val toggleSelection: (String) -> Unit = { path ->
+        selectedPaths = if (path in selectedPaths) selectedPaths - path else selectedPaths + path
+    }
 
     LaunchedEffect(searchQuery) {
         delay(180L)
@@ -484,6 +505,68 @@ fun MediaScreen(
                     onRemove = { sortOrder = MediaSortOrder.NEWEST },
                 )
             }
+            if (selectionMode && filteredMedia.isNotEmpty()) {
+                IconFilterChip(
+                    label = if (selectedPaths.size == filteredMedia.size) "Unselect All" else "Select All",
+                    icon = Icons.Rounded.SelectAll,
+                    selected = selectedPaths.size == filteredMedia.size,
+                    onClick = {
+                        selectedPaths = if (selectedPaths.size == filteredMedia.size) {
+                            emptySet()
+                        } else {
+                            filteredMedia.map { it.path }.toSet()
+                        }
+                    },
+                )
+            }
+        }
+
+        // Multi-select action bar (Copy / Move -> Files clipboard, Batch Rename, Compress, Share, Delete/Trash)
+        val selectedFiles = remember(filteredMedia, selectedPaths) {
+            filteredMedia.filter { it.path in selectedPaths }.map { File(it.path) }.filter { it.exists() }
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = selectionMode,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            SelectionActionBar(
+                selectedCount = selectedPaths.size,
+                onClear = { selectedPaths = emptySet() },
+                onCopy = {
+                    if (selectedFiles.isNotEmpty()) {
+                        selectedPaths = emptySet()
+                        onCopyFiles(selectedFiles)
+                    }
+                },
+                onMove = {
+                    if (selectedFiles.isNotEmpty()) {
+                        selectedPaths = emptySet()
+                        onMoveFiles(selectedFiles)
+                    }
+                },
+                onBatchRename = {
+                    if (selectedFiles.isNotEmpty()) {
+                        onBatchRenameFiles(selectedFiles)
+                    }
+                },
+                onCompress = {
+                    if (selectedFiles.isNotEmpty()) {
+                        onCompressFiles(selectedFiles)
+                    }
+                },
+                onShare = {
+                    if (selectedFiles.isNotEmpty()) {
+                        onShareFiles(selectedFiles)
+                    }
+                },
+                onDelete = {
+                    if (selectedFiles.isNotEmpty()) {
+                        selectedPaths = emptySet()
+                        onDeleteFiles(selectedFiles)
+                    }
+                },
+            )
         }
 
         if (!hasStorageAccess) {
@@ -547,6 +630,7 @@ fun MediaScreen(
                             } else {
                                 null
                             }
+                            val isSelected = item.path in selectedPaths
                             FileGridTile(
                                 title = item.fileName,
                                 meta = "$creatorPrefix${formatBytes(item.sizeBytes)}",
@@ -559,10 +643,18 @@ fun MediaScreen(
                                     contentUri = item.contentUri,
                                 ),
                                 durationBadge = durationBadge,
+                                selected = isSelected,
+                                selectionMode = selectionMode,
                                 compact = compactTile,
                                 modifier = Modifier.animateItem(),
-                                onClick = { openItem(item) },
-                                onLongClick = { onShowDetails(file) },
+                                onClick = {
+                                    if (selectionMode) {
+                                        toggleSelection(item.path)
+                                    } else {
+                                        openItem(item)
+                                    }
+                                },
+                                onLongClick = { toggleSelection(item.path) },
                             )
                         }
                     }
@@ -583,6 +675,7 @@ fun MediaScreen(
                             val platformPart = item.mediaInfo?.platform?.displayName ?: item.category.label
                             val creatorPart = item.mediaInfo?.creator?.let { " • @$it" } ?: ""
                             val durPart = if (item.durationMs > 0L) " • ${formatDuration(item.durationMs)}" else ""
+                            val isSelected = item.path in selectedPaths
                             FileListRow(
                                 title = item.fileName,
                                 subtitle = "$platformPart$creatorPart$durPart • ${formatCompactDate(item.lastModifiedMs)}",
@@ -595,9 +688,17 @@ fun MediaScreen(
                                     targetPx = 144,
                                     contentUri = item.contentUri,
                                 ),
+                                selected = isSelected,
+                                selectionMode = selectionMode,
                                 modifier = Modifier.animateItem(),
-                                onClick = { openItem(item) },
-                                onLongClick = { onShowDetails(file) },
+                                onClick = {
+                                    if (selectionMode) {
+                                        toggleSelection(item.path)
+                                    } else {
+                                        openItem(item)
+                                    }
+                                },
+                                onLongClick = { toggleSelection(item.path) },
                                 onMoreClick = { onShowDetails(file) },
                             )
                         }

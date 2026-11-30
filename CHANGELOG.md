@@ -2,6 +2,38 @@
 
 Semua perubahan penting pada proyek **Lily Station** dicatat di berkas ini.
 
+## [0.4.0-alpha.4] - 2026-11-30
+
+### Added
+- **Stage 4 Power-User File Manager & Storage Intelligence (`TrashAndPinsEngine`, `StorageIntelEngine`, `Stage4Sheets`):**
+  - **Local Recycle Bin / Trash (30 Hari):** Penghapusan file dari `Files`, `Media`, dan `Gallery` memindahkan item secara aman ke `.lily_trash/` (terlindung `.nomedia`) dengan opsi **Restore**, **Erase Forever**, **Empty Trash**, serta pembersihan otomatis item kedaluwarsa (`> 30` hari).
+  - **Pinned Folders & Installed App APK Extractor:** Pin folder favorit dari `Files` ke tab **Home**, dan backup APK aplikasi terinstal via `PackageManager` ke `/sdcard/Lily/APK-Backups/`.
+  - **Batch Rename Engine (`BatchRenameDialog`):** Ubah nama massal dengan prefix/suffix, find & replace, transformasi huruf (`Keep` / `lower` / `UPPER` / `Title`), penomoran urut, token tanggal, serta eksekusi *two-pass* aman anti-bentrok nama.
+  - **Interactive Storage Treemap (`StorageTreemapCard`):** Visualisasi proporsional folder pemakan ruang terbesar di `Home` (tap blok untuk membuka folder langsung).
+  - **Similar Photo Finder (`dHash` 64-bit) & App Media Cleaner:** Deteksi grup foto mirip/burst tanpa dependensi C++, serta pembersih aman folder *Sent*/cache WhatsApp/Telegram & folder kosong di tab **Backup**.
+- **Media Multi-Select & Files Oldest Sort:**
+  - Tekan lama item di **Media Hub** masuk ke mode multi-pilih (`SelectionActionBar`) untuk **Copy**, **Move** (langsung lompat ke `Files` dengan *Paste Here*), **Batch Rename**, **Compress**, **Share**, dan **Trash/Delete**.
+  - Menambahkan opsi urutkan **Oldest (`DATE_ASC`)** pada `FileOpsEngine` dan `FilesExplorerScreen`.
+
+### Improved
+- **Gallery Velocity Flick Dismiss & Seek Popup Position (`MediaGalleryViewer`):**
+  - Gesture tutup 1 jari ala Recent Apps berbasis `VelocityTracker` dengan tarikan bebas 2D, pembulatan sudut dinamis, penyusutan latar mulus tanpa bayangan kotak hitam kaku, serta animasi masuk/keluar halus tanpa jeda diam di bawah layar.
+  - Memindahkan pill indikator `-10s` / `+10s` ke atas kontrol tengah agar tidak bertabrakan dengan tombol Play/Pause serta memperbaiki bug tampilan `+0s` saat memudar.
+
+## [0.4.0-alpha.3] - 2026-11-30
+
+### Added
+- **Video Orientation, Lock & Silent Screenshot Effect (`MediaGalleryViewer`, `GalleryProEngine`):**
+  - Toggle orientasi Portrait <-> Landscape (`configChanges` tanpa mereset `ExoPlayer`) lengkap dengan **Auto-Fit** dan **Immersive Fullscreen**, mode **Lock Screen**, gesture **Hold-to-2x Speed**, serta **`VideoResumeStore`** yang melanjutkan timestamp untuk video `>= 2` menit.
+  - Menata bottom bar video menjadi **1 baris tetap** (`Mute`, `Speed`, `Loop`, `Rotate`, `Share`, `⋮`) dengan aksi lanjutan di menu `⋮`, plus efek animasi screenshot 4 sudut kaca tanpa audio & kartu preview mengambang.
+- **Liquid / Wrapping Glass Bottom Bar (`FloatingPillNavBar`):** Kapsul navigasi kaca cair kontinu bergaya ColorOS 17 / iOS dengan peregangan elastis pegas, dukungan geser jari antar-tab, konten mengalir di belakang dock, dan transisi tab anti-tembus bayangan.
+- **Media Hub Declutter & Fast-Scroll (`MediaScreen`):** Header 2 baris ringkas + **Filter & Sort Bottom Sheet** (`Newest`, `Oldest`, `Largest`, `Name A-Z`, platform, `@creator`/`#tag`), pengalih kepadatan `2x` / `3x` / `4x` / `List`, filter background ber-debounce 180 ms, rel *Fast-Scroll* bergelembung `MMM yyyy`, dan tombol *Jump-to-Top*.
+- **Diagnostics & Crash Catcher (`LilyDiagnostics`):** Penangkap crash global `UncaughtExceptionHandler` dan menu **"Dump Diagnostic Log (/sdcard/Lily/)"** untuk menyimpan info perangkat/RAM, crash terakhir, ring-buffer event, dan tail `logcat` proses aplikasi ke `/sdcard/Lily/`.
+
+### Fixed
+- **Audio Player Unification (`GlobalAudioPlayer`, `FilePreviewDialog`):** Menghapus `MediaPlayer` lokal terpisah sehingga pemutar penuh dan mini bar selalu berbagi satu instance `ExoPlayer` (nol desync & nol suara ganda), otomatis pause saat video dibuka.
+- **Hardening Video Besar & Layering `±10s`:** Membatasi buffer memori `ExoPlayer` (`DefaultLoadControl` 16 MB), mengaktifkan decoder fallback, men-trim cache gambar untuk video `> 80 MB`, dan menaikkan z-order popup seek ke layer paling atas.
+
 ## [0.4.0-alpha.2] - 2026-11-30
 
 ### Added

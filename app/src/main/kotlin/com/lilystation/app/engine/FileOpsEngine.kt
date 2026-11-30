@@ -13,6 +13,7 @@ enum class FileSortOrder {
     SIZE_DESC,
     SIZE_ASC,
     DATE_DESC,
+    DATE_ASC,
     TYPE_ASC,
 }
 
@@ -240,6 +241,8 @@ object FileOpsEngine {
             FileSortOrder.SIZE_ASC -> compareBy<BrowserEntry> { it.sizeBytes }
                 .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
             FileSortOrder.DATE_DESC -> compareByDescending<BrowserEntry> { it.lastModifiedMs }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+            FileSortOrder.DATE_ASC -> compareBy<BrowserEntry> { it.lastModifiedMs }
                 .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
             FileSortOrder.TYPE_ASC -> compareBy<BrowserEntry> { it.category.label }
                 .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name.substringAfterLast('.', "") }
