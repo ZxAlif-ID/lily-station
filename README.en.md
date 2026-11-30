@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/lily-station-banner.svg" alt="Lily Station Banner" width="100%" />
+<img src="docs/assets/lily-station-hero-banner.webp" alt="Lily Station Banner" width="100%" />
 
 <br />
 
@@ -20,7 +20,7 @@
     <img src="https://github.com/ZxAlif-ID/lily-station/actions/workflows/ci.yml/badge.svg" alt="Android CI" />
   </a>
   <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-MIT-A8DAB5.svg?style=flat-square" alt="License: MIT" />
+    <img src="https://img.shields.io/badge/License-Apache--2.0-A8DAB5.svg?style=flat-square" alt="License: Apache-2.0" />
   </a>
   <img src="https://img.shields.io/badge/Kotlin-2.0.21-D0BCFF.svg?style=flat-square" alt="Kotlin 2.0.21" />
   <img src="https://img.shields.io/badge/UI-Material%203%20Expressive-4F378B.svg?style=flat-square" alt="Material 3" />
@@ -46,7 +46,7 @@ Android storage quickly fragments across social downloads, camera rolls, documen
 
 | Tab | Focus | Capabilities |
 |---|---|---|
-| **Home** | Dynamic Overview | • Redesigned `StorageOverviewCard` with real device capacity (`StatFs`), animated 3-segment bar (*Media*, *Archive*, *Vault*), and inline scan indicator<br>• 4 clickable status cards + **Smart Clean & Tools** row (*Large Files*, *Duplicates*, *Junk Cache*)<br>• Quick category chips (*Videos*, *Images*, *Audio*, *Docs*, *Archives*, *APKs* quick-installer sheet) & clickable discovered folders |
+| **Home** | Overview & Banner | • **Lily Station** chibi hero banner (customizable via **Appearance & Theme** with custom gallery art)<br>• Redesigned `StorageOverviewCard` with real device capacity (`StatFs`), animated 3-segment bar (*Media*, *Archive*, *Vault*), and inline scan indicator<br>• 4 clickable status cards + **Smart Clean & Tools** row (*Large Files*, *Duplicates*, *Junk Cache*) + quick categories & discovered folders |
 | **Files** | Full File Manager | • Full internal storage directory browser with quick-jump chips, scrollable breadcrumbs, local filter search, and directory-up `BackHandler`<br>• Real async thumbnails (`ThumbnailCache` for images, videos, PDF page 0, and APK icons)<br>• Sorting (`Name`, `Size`, `Date`, `Type`), List/Grid toggle, Show Hidden, multi-select (`SelectionActionBar`), Copy/Move (*sticky Paste Here*), Rename, Create Folder, Share (`FileProvider`), Extract, and Delete |
 | **Media** | Unified Media Hub | • Aggregates videos, photos, and audio across folders without moving original files<br>• Real-time search + category, platform, and `@creator` / `#tag` filters<br>• Grid/List toggle with async thumbnails, tap to preview, long-press for details & checksums |
 | **Backup** | Archives & Cleaner | • Material 3 animated wavy scan bar + large files review (`largeFiles`)<br>• **Real Archive Engine:** Zip-Slip-safe compression & extraction for **TAR.ZST** (`zstd-jni`), **7Z LZMA2** (`commons-compress`), **ZIP AES-256** (`zip4j`), **TAR.XZ**, plus inspect/extract for **TAR.GZ / TGZ / TAR.BZ2 / TAR**<br>• **Smart Junk Cleaner** (0-byte/temp/cache) & 2-stage **Duplicate Finder (SHA-256)** + dynamic scan rules |
@@ -164,6 +164,9 @@ Contributions are welcome. Please review [CONTRIBUTING.md](CONTRIBUTING.md), fol
 
 ---
 
-## License
+## Credits, Inspirations & License
 
-Released under the [MIT License](LICENSE) © 2026 [ZxAlif-ID](https://github.com/ZxAlif-ID).
+- **Design Inspirations:** UI personalization patterns (accent intensity, corner presets, staged `Save / Discard` confirmation bar, and floating pill navigation dock) are inspired by [Liliya2727/AZenith](https://github.com/Liliya2727/AZenith) (*Apache-2.0*) alongside Material 3 Expressive and ColorOS 17 motion principles.
+- **Artwork Notice:** Chibi mascot & banner illustrations are original non-commercial fan-art inspired by **Lily** from *Wuthering Waves* (*Kuro Games*). Lily Station is an independent open-source project and is unaffiliated with Kuro Games. See [NOTICE.md](NOTICE.md) for full third-party credits.
+
+Released under the [Apache License 2.0](LICENSE) © 2026 [ZxAlif-ID](https://github.com/ZxAlif-ID).

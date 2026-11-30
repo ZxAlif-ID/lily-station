@@ -41,8 +41,10 @@ import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PermMedia
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -60,8 +62,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -105,8 +105,11 @@ import com.lilystation.app.preview.GalleryMediaItem
 import com.lilystation.app.preview.MediaGalleryViewer
 import com.lilystation.app.preview.ThumbnailCache
 import com.lilystation.app.util.AndroidFileIntents
+import com.lilystation.core.designsystem.component.FloatingNavItem
+import com.lilystation.core.designsystem.component.FloatingPillNavBar
 import com.lilystation.core.designsystem.component.IconFilterChip
 import com.lilystation.core.designsystem.theme.LilyMotion
+import com.lilystation.core.designsystem.theme.LilyPersonalization
 import com.lilystation.core.model.ArchiveFormat
 import com.lilystation.core.model.FileCategory
 import com.lilystation.core.model.ScanRulesConfig
@@ -146,7 +149,12 @@ private data class ExtractRequest(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LilyStationApp() {
+fun LilyStationApp(
+    personalization: LilyPersonalization = LilyPersonalization(),
+    committedPersonalization: LilyPersonalization = LilyPersonalization(),
+    onPreviewPersonalization: (LilyPersonalization?) -> Unit = {},
+    onCommitPersonalization: (LilyPersonalization) -> Unit = {},
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -179,6 +187,8 @@ fun LilyStationApp() {
     // App bar & FAB menus
     var overflowMenuExpanded by remember { mutableStateOf(false) }
     var fabMenuExpanded by remember { mutableStateOf(false) }
+    var showAppearanceScreen by remember { mutableStateOf(false) }
+    var showAboutSheet by remember { mutableStateOf(false) }
 
     // Shared dialogs & sheets
     var galleryState by remember { mutableStateOf<Pair<List<GalleryMediaItem>, Int>?>(null) }
@@ -478,12 +488,28 @@ fun LilyStationApp() {
                                 },
                             )
                             DropdownMenuItem(
+                                text = { Text("Appearance & Theme") },
+                                leadingIcon = { Icon(Icons.Rounded.Palette, contentDescription = null) },
+                                onClick = {
+                                    overflowMenuExpanded = false
+                                    showAppearanceScreen = true
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text("Clear Thumbnail Cache") },
                                 leadingIcon = { Icon(Icons.Rounded.CleaningServices, contentDescription = null) },
                                 onClick = {
                                     overflowMenuExpanded = false
                                     ThumbnailCache.clear()
                                     showMessage("Thumbnail cache cleared")
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("About & Licenses") },
+                                leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
+                                onClick = {
+                                    overflowMenuExpanded = false
+                                    showAboutSheet = true
                                 },
                             )
                         }
@@ -548,16 +574,15 @@ fun LilyStationApp() {
             }
         },
         bottomBar = {
-            NavigationBar {
-                LilyTab.entries.forEach { tab ->
-                    NavigationBarItem(
-                        selected = activeTab == tab,
-                        onClick = { activeTab = tab },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label, maxLines = 1) },
-                    )
-                }
-            }
+            FloatingPillNavBar(
+                items = remember {
+                    LilyTab.entries.map { FloatingNavItem(label = it.label, icon = it.icon) }
+                },
+                selectedIndex = activeTab.ordinal,
+                onSelect = { idx -> activeTab = LilyTab.entries[idx] },
+                navScale = personalization.navScale,
+                navLabelMode = personalization.navLabelMode,
+            )
         },
     ) { innerPadding ->
         AnimatedContent(
@@ -584,6 +609,9 @@ fun LilyStationApp() {
                     scanFolderLabel = scanProgress.folderLabel,
                     scanResult = scanResult,
                     deviceStats = deviceStats,
+                    showHomeBanner = personalization.showHomeBanner,
+                    customBannerPath = personalization.customBannerPath,
+                    onOpenAppearance = { showAppearanceScreen = true },
                     onRequestPermission = requestStoragePermission,
                     onNavigateFiles = { folderPath ->
                         val target = folderPath?.let { File(it) }
@@ -738,6 +766,23 @@ fun LilyStationApp() {
                 },
             )
         }
+
+        // AZenith-inspired Live Personalization & Theme Editor
+        if (showAppearanceScreen) {
+            AppearanceScreen(
+                committed = committedPersonalization,
+                current = personalization,
+                onPreviewChange = onPreviewPersonalization,
+                onCommit = onCommitPersonalization,
+                onDismiss = { showAppearanceScreen = false },
+            )
+        }
+    }
+
+    if (showAboutSheet) {
+        AboutCreditsSheet(
+            onDismiss = { showAboutSheet = false },
+        )
     }
 
     // Shared Details Sheet

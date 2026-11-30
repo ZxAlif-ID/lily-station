@@ -1,5 +1,6 @@
 package com.lilystation.app.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PermMedia
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -47,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,11 +57,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lilystation.app.R
+import com.lilystation.app.preview.ThumbnailCache
 import com.lilystation.core.designsystem.component.EmptyStateCard
 import com.lilystation.core.designsystem.component.FileListRow
 import com.lilystation.core.designsystem.component.StorageOverviewCard
@@ -78,6 +87,9 @@ fun HomeScreen(
     scanFolderLabel: String,
     scanResult: StorageScanResult?,
     deviceStats: DeviceStorageStats,
+    showHomeBanner: Boolean = true,
+    customBannerPath: String? = null,
+    onOpenAppearance: () -> Unit = {},
     onRequestPermission: () -> Unit,
     onNavigateFiles: (String?) -> Unit,
     onNavigateMedia: (FileCategory?) -> Unit,
@@ -143,6 +155,15 @@ fun HomeScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        if (showHomeBanner) {
+            item(key = "homeHeroBanner") {
+                HomeHeroBannerCard(
+                    customBannerPath = customBannerPath,
+                    onOpenAppearance = onOpenAppearance,
+                )
+            }
+        }
+
         if (!hasStorageAccess) {
             item {
                 StorageAccessBannerCard(onRequestPermission = onRequestPermission)
@@ -433,6 +454,81 @@ fun HomeScreen(
                 onNavigateFiles(null)
             },
         )
+    }
+}
+
+@Composable
+private fun HomeHeroBannerCard(
+    customBannerPath: String?,
+    onOpenAppearance: () -> Unit,
+) {
+    var customBitmap by remember(customBannerPath) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(customBannerPath) {
+        customBitmap = if (customBannerPath != null) {
+            ThumbnailCache.loadSampledImage(File(customBannerPath), maxPx = 1280)
+        } else {
+            null
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(148.dp)
+            .clip(MaterialTheme.shapes.large),
+    ) {
+        if (customBitmap != null) {
+            Image(
+                bitmap = customBitmap!!,
+                contentDescription = "Lily Station Banner",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Image(
+                painter = painterResource(R.drawable.lily_home_banner_default),
+                contentDescription = "Lily Station Mascot Banner",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.50f)),
+                    ),
+                ),
+        )
+
+        Surface(
+            onClick = onOpenAppearance,
+            color = Color.Black.copy(alpha = 0.56f),
+            contentColor = Color.White,
+            shape = CircleShape,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Palette,
+                    contentDescription = "Customize theme",
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = "Appearance",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
     }
 }
 

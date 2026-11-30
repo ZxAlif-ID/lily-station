@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/lily-station-banner.svg" alt="Lily Station Banner" width="100%" />
+<img src="docs/assets/lily-station-hero-banner.webp" alt="Lily Station Banner" width="100%" />
 
 <br />
 
@@ -20,7 +20,7 @@
     <img src="https://github.com/ZxAlif-ID/lily-station/actions/workflows/ci.yml/badge.svg" alt="Android CI" />
   </a>
   <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-MIT-A8DAB5.svg?style=flat-square" alt="License: MIT" />
+    <img src="https://img.shields.io/badge/License-Apache--2.0-A8DAB5.svg?style=flat-square" alt="License: Apache-2.0" />
   </a>
   <img src="https://img.shields.io/badge/Kotlin-2.0.21-D0BCFF.svg?style=flat-square" alt="Kotlin 2.0.21" />
   <img src="https://img.shields.io/badge/UI-Material%203%20Expressive-4F378B.svg?style=flat-square" alt="Material 3" />
@@ -46,7 +46,7 @@ Penyimpanan Android sering terpecah di berbagai folder unduhan, media sosial, do
 
 | Tab | Fokus | Kemampuan |
 |---|---|---|
-| **Home** | Ringkasan Dinamis | • `StorageOverviewCard` dengan kapasitas nyata perangkat (`StatFs`), bar animasi tersegmen (*Media*, *Archive*, *Vault*), dan indikator scan inline<br>• 4 kartu status interaktif + baris **Smart Clean & Tools** (*Large Files*, *Duplicates*, *Junk Cache*)<br>• Kategori cepat (*Videos*, *Images*, *Audio*, *Docs*, *Archives*, *APKs* lengkap dengan pratinjau/pasang cepat) & folder teratas yang bisa dibuka langsung di **Files** |
+| **Home** | Ringkasan & Banner | • *Hero Banner* maskot **Lily Station** (mendukung gambar kustom dari galeri melalui **Appearance & Theme**)<br>• `StorageOverviewCard` dengan kapasitas nyata perangkat (`StatFs`), bar animasi tersegmen (*Media*, *Archive*, *Vault*), dan indikator scan inline<br>• 4 kartu status interaktif + baris **Smart Clean & Tools** (*Large Files*, *Duplicates*, *Junk Cache*) + kategori cepat & folder teratas |
 | **Files** | Full File Manager | • Penjelajah direktori internal lengkap dengan *quick-jump chips*, breadcrumb navigasi, pencarian lokal, dan tombol *Back* naik folder<br>• Thumbnail async real-time (`ThumbnailCache` untuk foto, video, halaman pertama PDF, dan ikon APK)<br>• Sortir (`Name`, `Size`, `Date`, `Type`), List/Grid toggle, Show Hidden, multi-pilih (`SelectionActionBar`), Copy/Move (*sticky Paste Here*), Rename, Create Folder, Share (`FileProvider`), Extract, dan Delete |
 | **Media** | Unified Media Hub | • Menggabungkan video, foto, dan audio lintas folder tanpa memindahkan file asli<br>• Pencarian real-time + filter kategori, platform, dan `@creator` / `#tag`<br>• Tampilan Grid/List dengan thumbnail async, tap untuk pratinjau penuh, tahan untuk detail & checksum |
 | **Backup** | Arsip & Pembersih | • Progress *wavy bar* Material 3 + daftar file besar (`largeFiles`)<br>• **Archive Engine Nyata:** kompresi & ekstraksi berproteksi Zip-Slip untuk **TAR.ZST** (`zstd-jni`), **7Z LZMA2** (`commons-compress`), **ZIP AES-256** (`zip4j`), **TAR.XZ**, serta inspeksi & ekstraksi **TAR.GZ / TGZ / TAR.BZ2 / TAR**<br>• **Smart Junk Cleaner** (file 0-byte/temp/cache) & **Duplicate Finder (SHA-256)** 2-tahap + aturan scan dinamis |
@@ -164,6 +164,9 @@ Kontribusi sangat terbuka! Baca panduan singkat di [CONTRIBUTING.md](CONTRIBUTIN
 
 ---
 
-## Lisensi
+## Kredit, Inspirasi & Lisensi
 
-Dirilis di bawah lisensi [MIT License](LICENSE) © 2026 [ZxAlif-ID](https://github.com/ZxAlif-ID).
+- **Inspirasi Desain:** Pola personalisasi UI (*accent intensity*, *corner style presets*, *staged live preview*, *floating pill dock*) terinspirasi dari [Liliya2727/AZenith](https://github.com/Liliya2727/AZenith) (*Apache-2.0*) serta prinsip *Material 3 Expressive* & *ColorOS 17 motion*.
+- **Pemberitahuan Artwork:** Ikon chibi dan banner maskot adalah *fan-art* orisinal non-komersial yang terinspirasi karakter **Lily** dari *Wuthering Waves* (*Kuro Games*). Proyek ini independen dan tidak berafiliasi dengan Kuro Games. Lihat detail lengkap di [NOTICE.md](NOTICE.md).
+
+Dirilis di bawah lisensi [Apache License 2.0](LICENSE) © 2026 [ZxAlif-ID](https://github.com/ZxAlif-ID).

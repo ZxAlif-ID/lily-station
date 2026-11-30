@@ -2,6 +2,17 @@
 
 Semua perubahan penting pada proyek **Lily Station** dicatat di berkas ini.
 
+## [0.4.0-alpha.1] - 2026-11-30
+
+### Added
+- **Appearance & Personalization Engine (`AppearanceScreen`, `LilyPersonalization`, `ExpressiveComponents`):** Sistem personalisasi visual terinspirasi [Liliya2727/AZenith](https://github.com/Liliya2727/AZenith) dengan pilihan Mode Tema (*System / Dark / Light*), 6 *Color Palette Presets* (*Dynamic, Soft Lilac, Gothic Rose, Forest Sage, Ocean Slate, Amber Dusk*), 4 tingkat **Accent Intensity** HSL (*Neutral* hingga *Vibrant*), 3 **Card Corner Style** (*Rounded / Smooth / Soft*), skala animasi, **Floating Pill Navigation Bar** (*Nav Scale* & *Label Mode*), serta **ThemeChangeBar** (*live preview* + `Discard / Save Theme` sebelum commit).
+- **Custom Home Hero Banner & Chibi Adaptive Icon:** Ikon aplikasi adaptif chibi orisinal terinspirasi karakter *Lily* (*Wuthering Waves* v3.8) beserta *Hero Banner* di tab **Home** yang dapat diganti gambar kustom dari galeri atau disembunyikan.
+- **About, Credits & Apache-2.0 Notice (`AboutCreditsSheet`, `NOTICE.md`):** Halaman *About & Licenses* di aplikasi serta file `NOTICE.md` yang mencantumkan atribusi terbuka, pustaka open-source, dan pernyataan *fan-art* non-komersial.
+
+### Changed
+- **Relicensed to Apache-2.0:** Memperbarui lisensi repositori dari MIT menjadi **Apache License 2.0** (`LICENSE`, `NOTICE.md`, `CITATION.cff`, dan dokumentasi README).
+- Memperbarui `README.md` & `README.en.md` dengan hero banner baru (`docs/assets/lily-station-hero-banner.webp`).
+
 ## [0.3.0-alpha.3] - 2026-11-30
 
 ### Fixed
