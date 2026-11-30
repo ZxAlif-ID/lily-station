@@ -3,7 +3,9 @@ package com.lilystation.core.designsystem.component
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -292,7 +294,7 @@ fun FloatingPillNavBar(
                         } else {
                             Color.Transparent
                         },
-                        animationSpec = LilyMotion.EffectsSpring,
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 700f),
                         label = "navPillColor",
                     )
                     val contentColor by animateColorAsState(
@@ -301,7 +303,7 @@ fun FloatingPillNavBar(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        animationSpec = LilyMotion.EffectsSpring,
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 700f),
                         label = "navContentColor",
                     )
                     val iconScale by animateFloatAsState(
