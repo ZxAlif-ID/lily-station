@@ -303,11 +303,9 @@ fun MediaScreen(
         }
     }
 
-    val mediaAlbums by produceState(
-        initialValue = emptyList<MediaAlbumBucket>(),
-        visualItems,
-    ) {
-        value = withContext(Dispatchers.Default) {
+    var mediaAlbums by remember { mutableStateOf<List<MediaAlbumBucket>>(emptyList()) }
+    LaunchedEffect(visualItems) {
+        mediaAlbums = withContext(Dispatchers.Default) {
             visualItems
                 .groupBy { File(it.path).parentFile?.absolutePath ?: "" }
                 .entries
