@@ -4,8 +4,13 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
+import android.graphics.drawable.Drawable
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.view.LayoutInflater
+import android.widget.ImageView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -24,6 +29,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,19 +46,25 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Replay10
@@ -97,6 +109,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -108,7 +121,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.lilystation.app.R
 import com.lilystation.core.designsystem.theme.LilyMotion
@@ -120,6 +135,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Immutable
 data class GalleryMediaItem(
@@ -130,9 +146,23 @@ data class GalleryMediaItem(
     val contentUri: Uri? = null,
 )
 
+private data class ViewportTile(
+    val bitmap: ImageBitmap,
+    val normL: Float,
+    val normT: Float,
+    val normR: Float,
+    val normB: Float,
+)
+
 /**
- * Full-screen Files-by-Google-style Photo & Video gallery viewer hosted directly inside the main
- * edge-to-edge Activity window so system bar insets, centering, and swipe gestures are exact.
+ * Full-screen Google Photos-grade Photo & Video gallery viewer hosted inside the main
+ * edge-to-edge Activity window with:
+ * - ±1 neighbor pre-caching (`GalleryProEngine`)
+ * - 1:1 `BitmapRegionDecoder` viewport tile overlay when zoomed (`1x`–`8x`)
+ * - Animated GIF/WebP playback & Android 14+ Ultra HDR gainmap support
+ * - 1-tap Clean Share (EXIF/GPS metadata stripped)
+ * - Built-in Media3 ExoPlayer with Fit/Fill toggle, edge brightness/volume swipe,
+ *   frame capture, and lossless MediaMuxer quick trim/mute
  */
 @Composable
 fun MediaGalleryViewer(
@@ -141,8 +171,11 @@ fun MediaGalleryViewer(
     onDismiss: () -> Unit,
     onShowDetails: (File) -> Unit,
     onShare: (File) -> Unit,
+    onCleanShare: ((File) -> Unit)? = null,
     onOpenExternal: (File) -> Unit,
     onRequestDelete: (File) -> Unit,
+    onCaptureVideoFrame: ((File, Long) -> Unit)? = null,
+    onRequestVideoTrim: ((File, Long) -> Unit)? = null,
 ) {
     if (items.isEmpty()) {
         LaunchedEffect(Unit) { onDismiss() }
@@ -159,31 +192,40 @@ fun MediaGalleryViewer(
     val scope = rememberCoroutineScope()
     val view = LocalView.current
 
-    // Force light icons on dark viewer backdrop while open; restore theme icons on close.
-    DisposableEffect(view) {
+    var chromeVisible by remember { mutableStateOf(true) }
+    var isCurrentZoomed by remember { mutableStateOf(false) }
+    var currentZoomScale by remember { mutableFloatStateOf(1f) }
+    var resetZoomToken by remember { mutableIntStateOf(0) }
+    var isVideoScrubbing by remember { mutableStateOf(false) }
+    var activeIsHdr by remember { mutableStateOf(false) }
+    var activeDimensions by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+
+    // Force light system bar icons over dark backdrop + enable HDR color mode when viewing Ultra HDR.
+    DisposableEffect(view, activeIsHdr) {
         val window = view.context.findActivity()?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         val prevLightStatus = controller?.isAppearanceLightStatusBars
         val prevLightNav = controller?.isAppearanceLightNavigationBars
+        val prevColorMode = window?.colorMode
         if (controller != null) {
             controller.isAppearanceLightStatusBars = false
             controller.isAppearanceLightNavigationBars = false
+        }
+        if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && activeIsHdr) {
+            window.colorMode = ActivityInfo.COLOR_MODE_HDR
         }
         onDispose {
             if (controller != null) {
                 if (prevLightStatus != null) controller.isAppearanceLightStatusBars = prevLightStatus
                 if (prevLightNav != null) controller.isAppearanceLightNavigationBars = prevLightNav
             }
+            if (window != null && prevColorMode != null) {
+                window.colorMode = prevColorMode
+            }
         }
     }
 
     BackHandler(onBack = onDismiss)
-
-    var chromeVisible by remember { mutableStateOf(true) }
-    var isCurrentZoomed by remember { mutableStateOf(false) }
-    var currentZoomScale by remember { mutableFloatStateOf(1f) }
-    var resetZoomToken by remember { mutableIntStateOf(0) }
-    var isVideoScrubbing by remember { mutableStateOf(false) }
 
     var activeFileSize by remember(currentItem.file.absolutePath) {
         mutableLongStateOf(currentItem.sizeBytes)
@@ -194,17 +236,29 @@ fun MediaGalleryViewer(
         }
     }
 
+    // Prefetch ±1 neighbor images for instant crisp swiping
+    LaunchedEffect(pagerState.currentPage, items) {
+        isCurrentZoomed = false
+        currentZoomScale = 1f
+        isVideoScrubbing = false
+        activeIsHdr = false
+        activeDimensions = null
+
+        val neighbors = listOf(pagerState.currentPage - 1, pagerState.currentPage + 1)
+        neighbors.forEach { idx ->
+            items.getOrNull(idx)?.let { neighbor ->
+                launch {
+                    GalleryProEngine.prefetch(neighbor.file, maxPx = 2048)
+                }
+            }
+        }
+    }
+
     // Interruptible swipe-down-to-dismiss spring state
     val dismissOffsetY = remember { Animatable(0f) }
     val dragProgress = (abs(dismissOffsetY.value) / 520f).coerceIn(0f, 1f)
     val backdropAlpha = (1f - dragProgress * 0.72f).coerceIn(0.25f, 1f)
     val contentScale = 1f - dragProgress * 0.14f
-
-    LaunchedEffect(pagerState.currentPage) {
-        isCurrentZoomed = false
-        currentZoomScale = 1f
-        isVideoScrubbing = false
-    }
 
     val latestIsCurrentZoomed by rememberUpdatedState(isCurrentZoomed)
     val latestIsVideoScrubbing by rememberUpdatedState(isVideoScrubbing)
@@ -215,8 +269,7 @@ fun MediaGalleryViewer(
             .zIndex(12f)
             .background(Color.Black.copy(alpha = backdropAlpha)),
     ) {
-        // Sibling click absorber behind pager so background UI cannot be tapped,
-        // without interfering with HorizontalPager swipe pointers.
+        // Sibling touch-absorber behind pager so tabs below cannot receive clicks without touching HorizontalPager swipes
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -326,6 +379,12 @@ fun MediaGalleryViewer(
                         onShare = { onShare(item.file) },
                         onOpenExternal = { onOpenExternal(item.file) },
                         onRequestDelete = { onRequestDelete(item.file) },
+                        onCaptureFrame = onCaptureVideoFrame?.let { handler ->
+                            { posMs -> handler(item.file, posMs) }
+                        },
+                        onRequestTrim = onRequestVideoTrim?.let { handler ->
+                            { durMs -> handler(item.file, durMs) }
+                        },
                     )
                 } else {
                     ZoomableImagePage(
@@ -336,6 +395,12 @@ fun MediaGalleryViewer(
                             if (isActivePage) {
                                 currentZoomScale = scale
                                 isCurrentZoomed = scale > 1.03f
+                            }
+                        },
+                        onDecodedMetadata = { decoded ->
+                            if (isActivePage) {
+                                activeIsHdr = decoded.hasGainmap
+                                activeDimensions = decoded.sourceWidth to decoded.sourceHeight
                             }
                         },
                         onOpenExternal = { onOpenExternal(item.file) },
@@ -387,11 +452,30 @@ fun MediaGalleryViewer(
                             overflow = TextOverflow.Ellipsis,
                         )
                         val sizePart = if (activeFileSize > 0L) " · ${formatGalleryBytes(activeFileSize)}" else ""
+                        val dimPart = activeDimensions?.let { " · ${it.first}×${it.second}" }.orEmpty()
                         Text(
-                            text = "${pagerState.currentPage + 1} / ${items.size}$sizePart",
+                            text = "${pagerState.currentPage + 1} / ${items.size}$sizePart$dimPart",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.78f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                    if (!currentIsVideo && activeIsHdr) {
+                        Surface(
+                            color = Color(0xFFFFD54F).copy(alpha = 0.20f),
+                            contentColor = Color(0xFFFFE082),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, Color(0xFFFFE082).copy(alpha = 0.45f)),
+                        ) {
+                            Text(
+                                text = "HDR",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(4.dp))
                     }
                     if (!currentIsVideo && currentZoomScale > 1.05f) {
                         Surface(
@@ -421,7 +505,7 @@ fun MediaGalleryViewer(
             }
         }
 
-        // Photo-only centered floating pill action dock (Video renders its own unified HUD)
+        // Photo-only centered floating pill action dock
         androidx.compose.animation.AnimatedVisibility(
             visible = chromeVisible && !currentIsVideo,
             enter = fadeIn(LilyMotion.EffectsSpring),
@@ -437,18 +521,20 @@ fun MediaGalleryViewer(
                         ),
                     )
                     .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Surface(
-                    color = Color(0xFF141418).copy(alpha = 0.80f),
+                    color = Color(0xFF141418).copy(alpha = 0.82f),
                     contentColor = Color.White,
                     shape = RoundedCornerShape(28.dp),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         GalleryBarButton(
@@ -456,6 +542,13 @@ fun MediaGalleryViewer(
                             label = "Share",
                             onClick = { onShare(currentItem.file) },
                         )
+                        if (onCleanShare != null) {
+                            GalleryBarButton(
+                                icon = Icons.Rounded.PrivacyTip,
+                                label = "Clean",
+                                onClick = { onCleanShare(currentItem.file) },
+                            )
+                        }
                         GalleryBarButton(
                             icon = Icons.AutoMirrored.Rounded.OpenInNew,
                             label = "Open",
@@ -493,7 +586,7 @@ private fun GalleryBarButton(
         shape = RoundedCornerShape(20.dp),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
@@ -502,6 +595,7 @@ private fun GalleryBarButton(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = tint.copy(alpha = 0.92f),
+                maxLines = 1,
             )
         }
     }
@@ -513,22 +607,33 @@ private fun ZoomableImagePage(
     resetZoomToken: Int,
     onTap: () -> Unit,
     onZoomChanged: (Float) -> Unit,
+    onDecodedMetadata: (DecodedGalleryImage) -> Unit,
     onOpenExternal: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    val preCached = remember(item.file.absolutePath) { GalleryProEngine.peek(item.file) }
     val quickThumb = remember(item.file.absolutePath, item.lastModifiedMs) {
-        ThumbnailCache.peek(item.file.absolutePath, item.lastModifiedMs, sizePx = 280)
+        preCached?.bitmap
+            ?: ThumbnailCache.peek(item.file.absolutePath, item.lastModifiedMs, sizePx = 280)
             ?: ThumbnailCache.peek(item.file.absolutePath, item.lastModifiedMs, sizePx = 192)
     }
+
     var fullBitmap by remember(item.file.absolutePath) { mutableStateOf<ImageBitmap?>(quickThumb) }
+    var animatedDrawable by remember(item.file.absolutePath) { mutableStateOf<Drawable?>(null) }
+    var isAnimated by remember(item.file.absolutePath) { mutableStateOf(preCached?.isAnimated ?: false) }
     var failed by remember(item.file.absolutePath) { mutableStateOf(false) }
 
     val scaleAnim = remember(item.file.absolutePath) { Animatable(1f) }
     val offsetXAnim = remember(item.file.absolutePath) { Animatable(0f) }
     val offsetYAnim = remember(item.file.absolutePath) { Animatable(0f) }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    var viewportTile by remember(item.file.absolutePath) { mutableStateOf<ViewportTile?>(null) }
+
+    LaunchedEffect(preCached) {
+        if (preCached != null) onDecodedMetadata(preCached)
+    }
 
     LaunchedEffect(scaleAnim.value) {
         onZoomChanged(scaleAnim.value)
@@ -548,9 +653,14 @@ private fun ZoomableImagePage(
 
     LaunchedEffect(item.file.absolutePath) {
         failed = false
-        val decoded = ThumbnailCache.loadSampledImage(item.file, maxPx = 2048)
+        val decoded = GalleryProEngine.loadDisplayImage(item.file, maxPx = 2048)
         if (decoded != null) {
-            fullBitmap = decoded
+            fullBitmap = decoded.bitmap
+            isAnimated = decoded.isAnimated
+            onDecodedMetadata(decoded)
+            if (decoded.isAnimated) {
+                animatedDrawable = GalleryProEngine.loadAnimatedDrawable(item.file)
+            }
         } else if (fullBitmap == null) {
             val fallback = ThumbnailCache.loadThumbnail(
                 context = context,
@@ -560,6 +670,56 @@ private fun ZoomableImagePage(
                 contentUri = item.contentUri,
             )
             if (fallback != null) fullBitmap = fallback else failed = true
+        }
+    }
+
+    // 1:1 BitmapRegionDecoder viewport tile when zoomed > 1.6x
+    val activeBitmap = fullBitmap
+    LaunchedEffect(scaleAnim.value, offsetXAnim.value, offsetYAnim.value, boxSize, activeBitmap, isAnimated) {
+        if (scaleAnim.value <= 1.6f || isAnimated || activeBitmap == null || boxSize.width <= 0 || boxSize.height <= 0) {
+            if (viewportTile != null) viewportTile = null
+            return@LaunchedEffect
+        }
+        delay(140L)
+
+        val boxW = boxSize.width.toFloat()
+        val boxH = boxSize.height.toFloat()
+        val imgW = activeBitmap.width.toFloat().coerceAtLeast(1f)
+        val imgH = activeBitmap.height.toFloat().coerceAtLeast(1f)
+        val fitScale = minOf(boxW / imgW, boxH / imgH)
+        val fittedW = imgW * fitScale
+        val fittedH = imgH * fitScale
+        val imgLeft1x = (boxW - fittedW) / 2f
+        val imgTop1x = (boxH - fittedH) / 2f
+
+        val s = scaleAnim.value
+        val ox = offsetXAnim.value
+        val oy = offsetYAnim.value
+        val cx = boxW / 2f
+        val cy = boxH / 2f
+
+        val visLeft1x = cx + (0f - cx - ox) / s
+        val visRight1x = cx + (boxW - cx - ox) / s
+        val visTop1x = cy + (0f - cy - oy) / s
+        val visBottom1x = cy + (boxH - cy - oy) / s
+
+        val normL = ((visLeft1x - imgLeft1x) / fittedW).coerceIn(0f, 1f)
+        val normR = ((visRight1x - imgLeft1x) / fittedW).coerceIn(0f, 1f)
+        val normT = ((visTop1x - imgTop1x) / fittedH).coerceIn(0f, 1f)
+        val normB = ((visBottom1x - imgTop1x) / fittedH).coerceIn(0f, 1f)
+
+        if ((normR - normL) <= 0.02f || (normB - normT) <= 0.02f) return@LaunchedEffect
+
+        val tileBmp = GalleryProEngine.decodeViewportTile(
+            file = item.file,
+            normLeft = normL,
+            normTop = normT,
+            normRight = normR,
+            normBottom = normB,
+            maxOutputPx = 1600,
+        )
+        if (tileBmp != null) {
+            viewportTile = ViewportTile(tileBmp, normL, normT, normR, normB)
         }
     }
 
@@ -592,8 +752,6 @@ private fun ZoomableImagePage(
                     },
                 )
             }
-            // Single unified gesture detector: pinch zooms from 1x, 1-finger pans ONLY when zoomed,
-            // and never consumes 1-finger unzoomed drags so HorizontalPager swipes effortlessly.
             .pointerInput(item.file.absolutePath, boxSize) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -605,7 +763,7 @@ private fun ZoomableImagePage(
                             hadMultiTouch = true
                             val zoom = event.calculateZoom()
                             val pan = event.calculatePan()
-                            val newScale = (scaleAnim.value * zoom).coerceIn(1f, 6f)
+                            val newScale = (scaleAnim.value * zoom).coerceIn(1f, 8f)
                             val maxX = ((boxSize.width * (newScale - 1f)) / 2f).coerceAtLeast(0f)
                             val maxY = ((boxSize.height * (newScale - 1f)) / 2f).coerceAtLeast(0f)
                             val nextX = if (newScale <= 1.02f) {
@@ -680,31 +838,96 @@ private fun ZoomableImagePage(
                 }
             }
 
+            isAnimated && animatedDrawable != null -> {
+                AndroidView(
+                    factory = { ctx ->
+                        ImageView(ctx).apply {
+                            scaleType = ImageView.ScaleType.FIT_CENTER
+                            isClickable = false
+                            isFocusable = false
+                        }
+                    },
+                    update = { iv ->
+                        val cur = animatedDrawable
+                        if (iv.drawable !== cur) iv.setImageDrawable(cur)
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val s = scaleAnim.value
+                            scaleX = s
+                            scaleY = s
+                            translationX = offsetXAnim.value
+                            translationY = offsetYAnim.value
+                        },
+                )
+            }
+
             fullBitmap == null -> CircularProgressIndicator(color = Color.White)
 
-            else -> Image(
-                bitmap = fullBitmap!!,
-                contentDescription = item.file.name,
-                contentScale = ContentScale.Fit,
-                filterQuality = FilterQuality.High,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
+            else -> {
+                val base = fullBitmap!!
+                Image(
+                    bitmap = base,
+                    contentDescription = item.file.name,
+                    contentScale = ContentScale.Fit,
+                    filterQuality = FilterQuality.High,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val s = scaleAnim.value
+                            scaleX = s
+                            scaleY = s
+                            translationX = offsetXAnim.value
+                            translationY = offsetYAnim.value
+                        },
+                )
+
+                val tile = viewportTile
+                if (tile != null && scaleAnim.value > 1.55f && boxSize.width > 0 && boxSize.height > 0) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val boxW = size.width
+                        val boxH = size.height
+                        val imgW = base.width.toFloat().coerceAtLeast(1f)
+                        val imgH = base.height.toFloat().coerceAtLeast(1f)
+                        val fitScale = minOf(boxW / imgW, boxH / imgH)
+                        val fittedW = imgW * fitScale
+                        val fittedH = imgH * fitScale
+                        val imgLeft1x = (boxW - fittedW) / 2f
+                        val imgTop1x = (boxH - fittedH) / 2f
+
                         val s = scaleAnim.value
-                        scaleX = s
-                        scaleY = s
-                        translationX = offsetXAnim.value
-                        translationY = offsetYAnim.value
-                    },
-            )
+                        val ox = offsetXAnim.value
+                        val oy = offsetYAnim.value
+                        val cx = boxW / 2f
+                        val cy = boxH / 2f
+
+                        val leftPx = cx + (imgLeft1x + tile.normL * fittedW - cx) * s + ox
+                        val topPx = cy + (imgTop1x + tile.normT * fittedH - cy) * s + oy
+                        val widthPx = (tile.normR - tile.normL) * fittedW * s
+                        val heightPx = (tile.normB - tile.normT) * fittedH * s
+
+                        drawImage(
+                            image = tile.bitmap,
+                            dstOffset = IntOffset(leftPx.roundToInt(), topPx.roundToInt()),
+                            dstSize = IntSize(widthPx.roundToInt().coerceAtLeast(1), heightPx.roundToInt().coerceAtLeast(1)),
+                            filterQuality = FilterQuality.High,
+                        )
+                    }
+                }
+            }
         }
     }
 }
 
+private enum class EdgeDragKind { BRIGHTNESS, VOLUME }
+
 /**
  * In-app Media3 [ExoPlayer] video player with dead-centered playback controls,
- * double-tap +/-10s seek zones, slim custom Canvas seekbar, loop toggle, and unified bottom dock.
+ * double-tap +/-10s seek zones, left/right edge brightness & volume swipe, Fit/Fill toggle,
+ * frame capture, lossless trim trigger, loop toggle, and unified bottom dock.
  */
+@androidx.annotation.OptIn(UnstableApi::class)
 @SuppressLint("ClickableViewAccessibility")
 @Composable
 fun InAppVideoPlayerPane(
@@ -717,10 +940,16 @@ fun InAppVideoPlayerPane(
     onShare: (() -> Unit)? = null,
     onOpenExternal: () -> Unit,
     onRequestDelete: (() -> Unit)? = null,
+    onCaptureFrame: ((Long) -> Unit)? = null,
+    onRequestTrim: ((Long) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val audioManager = remember(context) {
+        context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
 
     var playerInstance by remember(file.absolutePath, isActivePage) { mutableStateOf<ExoPlayer?>(null) }
     var isPlaying by remember(file.absolutePath, isActivePage) { mutableStateOf(false) }
@@ -731,6 +960,7 @@ fun InAppVideoPlayerPane(
     var bufferedMs by remember(file.absolutePath) { mutableLongStateOf(0L) }
     var isMuted by remember { mutableStateOf(false) }
     var isLooping by remember { mutableStateOf(false) }
+    var fillCrop by remember { mutableStateOf(false) }
     var speedIdx by remember { mutableIntStateOf(1) }
     val speedOptions = remember { listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f) }
 
@@ -739,6 +969,20 @@ fun InAppVideoPlayerPane(
     var paneSize by remember { mutableStateOf(IntSize.Zero) }
     var interactionNonce by remember { mutableIntStateOf(0) }
     var seekFeedbackLabel by remember { mutableStateOf<String?>(null) }
+    var edgeHudState by remember { mutableStateOf<Pair<EdgeDragKind, Int>?>(null) }
+
+    // Restore window brightness when leaving video
+    DisposableEffect(view) {
+        val window = view.context.findActivity()?.window
+        val prevBrightness = window?.attributes?.screenBrightness
+        onDispose {
+            if (window != null && prevBrightness != null) {
+                val lp = window.attributes
+                lp.screenBrightness = prevBrightness
+                window.attributes = lp
+            }
+        }
+    }
 
     if (isActivePage) {
         DisposableEffect(file.absolutePath, contentUri) {
@@ -803,7 +1047,6 @@ fun InAppVideoPlayerPane(
             }
         }
 
-        // Auto-hide HUD after idle playback
         LaunchedEffect(chromeVisible, isPlaying, isSeeking, interactionNonce) {
             if (chromeVisible && isPlaying && !isSeeking) {
                 delay(3200L)
@@ -867,6 +1110,11 @@ fun InAppVideoPlayerPane(
                 },
                 update = { pv ->
                     if (pv.player !== player) pv.player = player
+                    pv.resizeMode = if (fillCrop) {
+                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    } else {
+                        AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    }
                     pv.keepScreenOn = isPlaying
                 },
                 modifier = Modifier.fillMaxSize(),
@@ -891,7 +1139,7 @@ fun InAppVideoPlayerPane(
             CircularProgressIndicator(color = Color.White)
         }
 
-        // Compose tap/double-tap overlay above PlayerView so HorizontalPager receives horizontal swipes cleanly
+        // Transparent Compose overlay handling tap/double-tap + left/right edge vertical brightness/volume
         if (playbackError == null) {
             Box(
                 modifier = Modifier
@@ -911,6 +1159,65 @@ fun InAppVideoPlayerPane(
                                 }
                             },
                         )
+                    }
+                    .pointerInput(file.absolutePath, paneSize) {
+                        val touchSlop = viewConfiguration.touchSlop
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val width = paneSize.width.toFloat().coerceAtLeast(1f)
+                            val height = paneSize.height.toFloat().coerceAtLeast(1f)
+                            val kind = when {
+                                down.position.x < width * 0.25f -> EdgeDragKind.BRIGHTNESS
+                                down.position.x > width * 0.75f -> EdgeDragKind.VOLUME
+                                else -> return@awaitEachGesture
+                            }
+
+                            var totalDx = 0f
+                            var totalDy = 0f
+                            var locked = false
+                            val window = view.context.findActivity()?.window
+                            var brightnessFrac = window?.attributes?.screenBrightness?.takeIf { it >= 0f } ?: 0.5f
+                            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                            var volFrac = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVol.toFloat()
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.changes.count { it.pressed } > 1) break
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+
+                                val delta = change.position - change.previousPosition
+                                totalDx += delta.x
+                                totalDy += delta.y
+
+                                if (!locked) {
+                                    if (abs(totalDx) > touchSlop && abs(totalDx) >= abs(totalDy)) {
+                                        break
+                                    }
+                                    if (abs(totalDy) > touchSlop * 1.1f && abs(totalDy) > abs(totalDx) * 1.6f) {
+                                        locked = true
+                                    }
+                                }
+
+                                if (locked && delta.y != 0f) {
+                                    change.consume()
+                                    val deltaFrac = -delta.y / (height * 0.65f)
+                                    if (kind == EdgeDragKind.BRIGHTNESS && window != null) {
+                                        brightnessFrac = (brightnessFrac + deltaFrac).coerceIn(0.05f, 1.0f)
+                                        val lp = window.attributes
+                                        lp.screenBrightness = brightnessFrac
+                                        window.attributes = lp
+                                        edgeHudState = EdgeDragKind.BRIGHTNESS to (brightnessFrac * 100f).roundToInt()
+                                    } else if (kind == EdgeDragKind.VOLUME) {
+                                        volFrac = (volFrac + deltaFrac).coerceIn(0f, 1f)
+                                        val step = (volFrac * maxVol).roundToInt().coerceIn(0, maxVol)
+                                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, step, 0)
+                                        edgeHudState = EdgeDragKind.VOLUME to (volFrac * 100f).roundToInt()
+                                    }
+                                }
+                            }
+                            edgeHudState = null
+                        }
                     },
             )
         }
@@ -922,9 +1229,47 @@ fun InAppVideoPlayerPane(
             )
         }
 
+        // Transient Edge Brightness / Volume HUD
+        androidx.compose.animation.AnimatedVisibility(
+            visible = edgeHudState != null,
+            enter = fadeIn(LilyMotion.EffectsSpring) + scaleIn(LilyMotion.TactileSpring),
+            exit = fadeOut(LilyMotion.EffectsSpring) + scaleOut(LilyMotion.TactileSpring),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            edgeHudState?.let { (kind, pct) ->
+                Surface(
+                    color = Color.Black.copy(alpha = 0.72f),
+                    contentColor = Color.White,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (kind == EdgeDragKind.BRIGHTNESS) {
+                                Icons.Rounded.BrightnessMedium
+                            } else {
+                                Icons.AutoMirrored.Rounded.VolumeUp
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = "$pct%",
+                            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+
         // Transient double-tap seek indicator
         androidx.compose.animation.AnimatedVisibility(
-            visible = seekFeedbackLabel != null,
+            visible = seekFeedbackLabel != null && edgeHudState == null,
             enter = fadeIn(LilyMotion.EffectsSpring) + scaleIn(LilyMotion.TactileSpring),
             exit = fadeOut(LilyMotion.EffectsSpring) + scaleOut(LilyMotion.TactileSpring),
             modifier = Modifier.align(Alignment.Center),
@@ -946,7 +1291,7 @@ fun InAppVideoPlayerPane(
 
         // Dead-centered floating Play / Pause / +/-10s overlay
         androidx.compose.animation.AnimatedVisibility(
-            visible = chromeVisible && playbackError == null && player != null && !isBuffering,
+            visible = chromeVisible && playbackError == null && player != null && !isBuffering && edgeHudState == null,
             enter = fadeIn(LilyMotion.EffectsSpring),
             exit = fadeOut(LilyMotion.EffectsSpring),
             modifier = Modifier.align(Alignment.Center),
@@ -1008,7 +1353,7 @@ fun InAppVideoPlayerPane(
             }
         }
 
-        // Unified bottom HUD (scrubber + timestamps + actions) with exact nav bar insets
+        // Unified bottom HUD (scrubber + timestamps + 2 balanced action rows)
         androidx.compose.animation.AnimatedVisibility(
             visible = chromeVisible && playbackError == null && player != null,
             enter = fadeIn(LilyMotion.EffectsSpring),
@@ -1031,14 +1376,14 @@ fun InAppVideoPlayerPane(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 Surface(
-                    color = Color(0xFF141418).copy(alpha = 0.82f),
+                    color = Color(0xFF141418).copy(alpha = 0.84f),
                     contentColor = Color.White,
                     shape = RoundedCornerShape(24.dp),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         val safeDur = durationMs.coerceAtLeast(1L)
@@ -1097,8 +1442,10 @@ fun InAppVideoPlayerPane(
                         }
 
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             IconButton(
@@ -1107,13 +1454,13 @@ fun InAppVideoPlayerPane(
                                     playerInstance?.volume = if (isMuted) 0f else 1f
                                     interactionNonce++
                                 },
-                                modifier = Modifier.size(38.dp),
+                                modifier = Modifier.size(36.dp),
                             ) {
                                 Icon(
                                     imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                                     contentDescription = if (isMuted) "Unmute" else "Mute",
                                     tint = Color.White,
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(19.dp),
                                 )
                             }
 
@@ -1127,7 +1474,7 @@ fun InAppVideoPlayerPane(
                                 shape = CircleShape,
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
@@ -1152,52 +1499,101 @@ fun InAppVideoPlayerPane(
                                         if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
                                     interactionNonce++
                                 },
-                                modifier = Modifier.size(38.dp),
+                                modifier = Modifier.size(36.dp),
                             ) {
                                 Icon(
                                     imageVector = if (isLooping) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                                     contentDescription = if (isLooping) "Loop enabled" else "Loop disabled",
                                     tint = if (isLooping) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.8f),
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(19.dp),
                                 )
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    fillCrop = !fillCrop
+                                    interactionNonce++
+                                },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AspectRatio,
+                                    contentDescription = if (fillCrop) "Fill screen" else "Fit screen",
+                                    tint = if (fillCrop) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.8f),
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+
+                            if (onCaptureFrame != null) {
+                                IconButton(
+                                    onClick = {
+                                        interactionNonce++
+                                        onCaptureFrame(positionMs)
+                                    },
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PhotoCamera,
+                                        contentDescription = "Capture frame",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+
+                            if (onRequestTrim != null && durationMs > 1000L) {
+                                IconButton(
+                                    onClick = {
+                                        playerInstance?.pause()
+                                        onRequestTrim(durationMs)
+                                    },
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCut,
+                                        contentDescription = "Trim or mute clip",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
 
                             if (onShare != null) {
                                 IconButton(
                                     onClick = onShare,
-                                    modifier = Modifier.size(38.dp),
+                                    modifier = Modifier.size(36.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Share,
                                         contentDescription = "Share video",
                                         tint = Color.White,
-                                        modifier = Modifier.size(19.dp),
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
                             }
 
                             IconButton(
                                 onClick = onOpenExternal,
-                                modifier = Modifier.size(38.dp),
+                                modifier = Modifier.size(36.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                     contentDescription = "Open externally",
                                     tint = Color.White,
-                                    modifier = Modifier.size(19.dp),
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
 
                             if (onRequestDelete != null) {
                                 IconButton(
                                     onClick = onRequestDelete,
-                                    modifier = Modifier.size(38.dp),
+                                    modifier = Modifier.size(36.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Delete,
                                         contentDescription = "Delete video",
                                         tint = MaterialTheme.colorScheme.error.copy(alpha = 0.92f),
-                                        modifier = Modifier.size(19.dp),
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
                             }

@@ -2,6 +2,17 @@
 
 Semua perubahan penting pada proyek **Lily Station** dicatat di berkas ini.
 
+## [0.4.0-alpha.2] - 2026-11-30
+
+### Added
+- **Gallery Pro Engine (`GalleryProEngine`, `MediaGalleryViewer`):**
+  - **1:1 Tiled Viewport Zoom (`BitmapRegionDecoder`):** Saat foto diperbesar (`> 1.6x`, hingga `8x`), area layar di-decode ulang langsung dari piksel mentah sumber secara *real-time* untuk ketajaman setara galeri bawaan tanpa membengkakkan RAM.
+  - **Modern `ImageDecoder` Pipeline:** Dukungan warna lebar (Display P3), animasi GIF/WebP (`AnimatedImageDrawable`), **Ultra HDR Gainmap** (`ActivityInfo.COLOR_MODE_HDR` pada Android 14+), dan **Neighbor Pre-Cache (`±1`)** agar swipe halaman selalu instan.
+  - **1-Tap Clean Share (`EXIF Stripper`):** Membagikan salinan bersih foto tanpa GPS, tipe perangkat, dan metadata kamera.
+- **Video Pro Controls & Lossless MediaMuxer Tools:**
+  - Toggle layar **Fit ↔ Fill (`RESIZE_MODE_ZOOM`)**, gesture vertikal tepi kiri/kanan untuk **Kecerahan & Volume**, **Video Frame Capture** (simpan PNG dari posisi aktif), serta dialog **Lossless Quick Trim / Mute** berbasis Android `MediaExtractor` + `MediaMuxer` tanpa re-encode dan tanpa FFmpeg.
+- **Persistent Mini Audio Player (`GlobalAudioPlayer`, `PersistentMiniAudioBar`):** Pemutar mini melayang di atas nav dock yang tetap memutar audio sambil menjelajah tab dan folder.
+
 ## [0.4.0-alpha.1] - 2026-11-30
 
 ### Added

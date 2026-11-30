@@ -213,7 +213,13 @@ fun FilePreviewDialog(
             ) {
                 when (kind) {
                     PreviewKind.IMAGE -> ImagePreviewPane(file = file, onOpenExternal = { openHandler(file) })
-                    PreviewKind.AUDIO -> AudioPreviewPane(file = file)
+                    PreviewKind.AUDIO -> AudioPreviewPane(
+                        file = file,
+                        onPlayInBackground = {
+                            GlobalAudioPlayer.play(context, file)
+                            onDismiss()
+                        },
+                    )
                     PreviewKind.PDF -> PdfPreviewPane(file = file, onOpenExternal = { openHandler(file) })
                     PreviewKind.TEXT -> TextPreviewPane(file = file)
                     PreviewKind.ARCHIVE -> ArchivePreviewPane(
@@ -401,7 +407,10 @@ private data class AudioMeta(
 )
 
 @Composable
-private fun AudioPreviewPane(file: File) {
+private fun AudioPreviewPane(
+    file: File,
+    onPlayInBackground: () -> Unit = {},
+) {
     var mediaPlayer by remember(file) { mutableStateOf<MediaPlayer?>(null) }
     var prepared by remember(file) { mutableStateOf(false) }
     var isPlaying by remember(file) { mutableStateOf(false) }
@@ -633,6 +642,18 @@ private fun AudioPreviewPane(file: File) {
                         ) {
                             Icon(Icons.Rounded.Forward10, contentDescription = "Forward 10s")
                         }
+                    }
+
+                    FilledTonalButton(
+                        onClick = {
+                            runCatching { mediaPlayer?.stop() }
+                            onPlayInBackground()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.MusicNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Play in Mini Player")
                     }
                 }
             }

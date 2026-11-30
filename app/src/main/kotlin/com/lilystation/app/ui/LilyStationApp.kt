@@ -27,8 +27,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -63,10 +65,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -102,7 +106,10 @@ import com.lilystation.app.engine.MediaStoreRepository
 import com.lilystation.app.preview.FileDetailsSheet
 import com.lilystation.app.preview.FilePreviewDialog
 import com.lilystation.app.preview.GalleryMediaItem
+import com.lilystation.app.preview.GalleryProEngine
+import com.lilystation.app.preview.GlobalAudioPlayer
 import com.lilystation.app.preview.MediaGalleryViewer
+import com.lilystation.app.preview.PersistentMiniAudioBar
 import com.lilystation.app.preview.ThumbnailCache
 import com.lilystation.app.util.AndroidFileIntents
 import com.lilystation.core.designsystem.component.FloatingNavItem
@@ -117,7 +124,9 @@ import com.lilystation.core.model.StorageScanResult
 import com.lilystation.core.model.StorageScanner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -145,6 +154,11 @@ private data class CompressRequest(
 private data class ExtractRequest(
     val archiveFile: File,
     val destDir: File,
+)
+
+private data class VideoTrimRequest(
+    val file: File,
+    val durationMs: Long,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -199,6 +213,15 @@ fun LilyStationApp(
     var deleteTargetFiles by remember { mutableStateOf<List<File>?>(null) }
     var compressRequest by remember { mutableStateOf<CompressRequest?>(null) }
     var extractRequest by remember { mutableStateOf<ExtractRequest?>(null) }
+    var videoTrimRequest by remember { mutableStateOf<VideoTrimRequest?>(null) }
+    val globalAudioState by GlobalAudioPlayer.state.collectAsState()
+
+    LaunchedEffect(globalAudioState.isPlaying, globalAudioState.file) {
+        while (isActive && globalAudioState.file != null && globalAudioState.isPlaying) {
+            GlobalAudioPlayer.refreshProgress()
+            delay(300L)
+        }
+    }
 
     val openSinglePreview: (File) -> Unit = { target ->
         val ext = target.extension.lowercase(Locale.ROOT)
@@ -574,15 +597,28 @@ fun LilyStationApp(
             }
         },
         bottomBar = {
-            FloatingPillNavBar(
-                items = remember {
-                    LilyTab.entries.map { FloatingNavItem(label = it.label, icon = it.icon) }
-                },
-                selectedIndex = activeTab.ordinal,
-                onSelect = { idx -> activeTab = LilyTab.entries[idx] },
-                navScale = personalization.navScale,
-                navLabelMode = personalization.navLabelMode,
-            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                androidx.compose.animation.AnimatedVisibility(visible = globalAudioState.file != null) {
+                    PersistentMiniAudioBar(
+                        state = globalAudioState,
+                        onTogglePlayPause = { GlobalAudioPlayer.togglePlayPause() },
+                        onOpenFull = {
+                            globalAudioState.file?.let { previewFile = it }
+                        },
+                        onClose = { GlobalAudioPlayer.stopAndClear() },
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
+                FloatingPillNavBar(
+                    items = remember {
+                        LilyTab.entries.map { FloatingNavItem(label = it.label, icon = it.icon) }
+                    },
+                    selectedIndex = activeTab.ordinal,
+                    onSelect = { idx -> activeTab = LilyTab.entries[idx] },
+                    navScale = personalization.navScale,
+                    navLabelMode = personalization.navLabelMode,
+                )
+            }
         },
     ) { innerPadding ->
         AnimatedContent(
@@ -729,7 +765,7 @@ fun LilyStationApp(
         }
     }
 
-        // Full-screen Swipeable Photo & Video Gallery Viewer (ExoPlayer)
+        // Full-screen Swipeable Photo & Video Gallery Viewer (ExoPlayer + Pro Engine)
         galleryState?.let { (items, initialIndex) ->
             MediaGalleryViewer(
                 items = items,
@@ -739,9 +775,36 @@ fun LilyStationApp(
                     detailsFile = file
                 },
                 onShare = { file -> AndroidFileIntents.shareFiles(context, listOf(file)) },
+                onCleanShare = { file ->
+                    scope.launch {
+                        GalleryProEngine.createCleanShareCopy(context, file)
+                            .onSuccess { cleanFile ->
+                                AndroidFileIntents.shareFiles(context, listOf(cleanFile))
+                                showMessage("Shared clean copy (EXIF/GPS stripped)")
+                            }
+                            .onFailure { err ->
+                                showMessage("Clean share failed: ${err.message}")
+                            }
+                    }
+                },
                 onOpenExternal = { file -> AndroidFileIntents.openFile(context, file) },
                 onRequestDelete = { file ->
                     deleteTargetFiles = listOf(file)
+                },
+                onCaptureVideoFrame = { file, positionMs ->
+                    scope.launch {
+                        GalleryProEngine.captureVideoFrame(context, file, positionMs)
+                            .onSuccess { frameFile ->
+                                refreshAfterFsMutation()
+                                showMessage("Saved frame: ${frameFile.name}")
+                            }
+                            .onFailure { err ->
+                                showMessage("Frame capture failed: ${err.message}")
+                            }
+                    }
+                },
+                onRequestVideoTrim = { file, durationMs ->
+                    videoTrimRequest = VideoTrimRequest(file, durationMs)
                 },
             )
         }
@@ -914,6 +977,20 @@ fun LilyStationApp(
             onError = { message ->
                 showMessage(message)
             },
+        )
+    }
+
+    // Lossless Video Trim / Mute Dialog
+    videoTrimRequest?.let { req ->
+        VideoTrimDialog(
+            request = req,
+            onDismiss = { videoTrimRequest = null },
+            onExportSuccess = { outFile ->
+                videoTrimRequest = null
+                refreshAfterFsMutation()
+                showMessage("Exported clip: ${outFile.name}")
+            },
+            onError = { message -> showMessage(message) },
         )
     }
 
@@ -1322,6 +1399,94 @@ private fun RescanIconButton(
             modifier = Modifier.graphicsLayer { rotationZ = rotation },
         )
     }
+}
+
+@Composable
+private fun VideoTrimDialog(
+    request: VideoTrimRequest,
+    onDismiss: () -> Unit,
+    onExportSuccess: (File) -> Unit,
+    onError: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val maxSec = (request.durationMs / 1000f).coerceAtLeast(1f)
+    var range by remember(request) { mutableStateOf(0f..maxSec) }
+    var muteAudio by remember(request) { mutableStateOf(false) }
+    var isRunning by remember(request) { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isRunning) onDismiss() },
+        title = { Text("Lossless Quick Trim / Mute") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = request.file.name,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "Range: ${formatDuration((range.start * 1000L).toLong()).ifBlank { "0:00" }} — ${formatDuration((range.endInclusive * 1000L).toLong()).ifBlank { "0:00" }}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                RangeSlider(
+                    value = range,
+                    onValueChange = { next ->
+                        if ((next.endInclusive - next.start) >= 0.5f) {
+                            range = next
+                        }
+                    },
+                    valueRange = 0f..maxSec,
+                    enabled = !isRunning,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Mute audio track", style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = muteAudio,
+                        onCheckedChange = { muteAudio = it },
+                        enabled = !isRunning,
+                    )
+                }
+                if (isRunning) {
+                    Spacer(Modifier.height(2.dp))
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isRunning,
+                onClick = {
+                    isRunning = true
+                    scope.launch {
+                        GalleryProEngine.losslessTrimOrMuteVideo(
+                            context = context,
+                            source = request.file,
+                            startMs = (range.start * 1000L).toLong(),
+                            endMs = (range.endInclusive * 1000L).toLong(),
+                            muteAudio = muteAudio,
+                        ).also { isRunning = false }
+                            .onSuccess(onExportSuccess)
+                            .onFailure { err -> onError("Trim failed: ${err.message}") }
+                    }
+                },
+            ) {
+                Text(if (isRunning) "Muxing..." else "Export MP4")
+            }
+        },
+        dismissButton = {
+            if (!isRunning) {
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
 }
 
 private fun checkStorageAccess(context: Context): Boolean =
