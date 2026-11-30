@@ -71,6 +71,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -89,6 +90,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lilystation.app.engine.ArchiveEngine
 import com.lilystation.app.engine.FileOpsEngine
 import com.lilystation.app.preview.FileDetailsSheet
@@ -101,6 +105,7 @@ import com.lilystation.core.model.FileCategory
 import com.lilystation.core.model.ScanRulesConfig
 import com.lilystation.core.model.StorageScanResult
 import com.lilystation.core.model.StorageScanner
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -205,16 +210,52 @@ fun LilyStationApp() {
 
     val requestStoragePermission: () -> Unit = {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val appIntent = Intent(
-                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                Uri.parse("package:${context.packageName}"),
-            )
-            runCatching { manageStorageLauncher.launch(appIntent) }.onFailure {
+            val packageUri = Uri.parse("package:${context.packageName}")
+            val launched = runCatching {
+                manageStorageLauncher.launch(
+                    Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, packageUri),
+                )
+            }.isSuccess || runCatching {
                 manageStorageLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }.isSuccess || runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, packageUri)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }.isSuccess || runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }.isSuccess
+            if (!launched) {
+                showMessage("Open system Settings to grant All Files Access")
             }
         } else {
-            legacyPermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+            runCatching {
+                legacyPermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }.onFailure {
+                showMessage("Unable to open permission dialog: ${it.message ?: "error"}")
+            }
         }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val grantedNow = checkStorageAccess(context)
+                if (grantedNow && !hasStorageAccess) {
+                    hasStorageAccess = true
+                    scanTrigger++
+                    fsRevision++
+                } else if (grantedNow != hasStorageAccess) {
+                    hasStorageAccess = grantedNow
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(hasStorageAccess, scanTrigger, fsRevision) {
@@ -227,17 +268,24 @@ fun LilyStationApp() {
         if (!hasStorageAccess) return@LaunchedEffect
         isScanning = true
         scanProgressFlow.value = ScanProgressSnapshot(0, "")
-        val result = withContext(Dispatchers.IO) {
-            StorageScanner.scan(
-                root = storageRoot,
-                config = scanConfig,
-                onProgress = { count, folder ->
-                    scanProgressFlow.value = ScanProgressSnapshot(count, folder)
-                },
-            )
+        try {
+            val result = withContext(Dispatchers.IO) {
+                StorageScanner.scan(
+                    root = storageRoot,
+                    config = scanConfig,
+                    onProgress = { count, folder ->
+                        scanProgressFlow.value = ScanProgressSnapshot(count, folder)
+                    },
+                )
+            }
+            scanResult = result
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            showMessage("Scan failed: ${t.message ?: "storage error"}")
+        } finally {
+            isScanning = false
         }
-        scanResult = result
-        isScanning = false
     }
 
     val refreshAfterFsMutation: () -> Unit = {

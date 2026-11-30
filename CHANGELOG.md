@@ -2,6 +2,12 @@
 
 Semua perubahan penting pada proyek **Lily Station** dicatat di berkas ini.
 
+## [0.2.0-alpha.2] - 2026-11-30
+
+### Fixed
+- Mengatasi crash `IllegalArgumentException: Can only use lower 16 bits for requestCode` saat menekan izin akses storage (`FragmentActivity` dari `androidx.fragment:1.2.5` via `biometric:1.1.0` bentrok dengan 32-bit `ActivityResultRegistry`) dengan mematok `androidx.fragment:fragment-ktx:1.8.5` dan `androidx.lifecycle:lifecycle-runtime-compose:2.8.7`.
+- Memperkuat launcher izin *All Files Access* dengan rantai fallback aman untuk ROM Android OEM, menambahkan re-check izin otomatis pada `Lifecycle.Event.ON_RESUME`, serta membungkus pemindaian background dalam `try/catch` aman.
+
 ## [0.2.0-alpha.1] - 2026-11-30
 
 ### Added
