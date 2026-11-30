@@ -24,9 +24,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -166,17 +168,16 @@ fun rememberAsyncThumbnail(
     targetPx: Int = 192,
 ): ImageBitmap? {
     val context = LocalContext.current
-    val cached = remember(file.absolutePath, file.lastModified(), targetPx) {
+    val lastModified = file.lastModified()
+    val cached = remember(file.absolutePath, lastModified, targetPx) {
         if (ThumbnailCache.isThumbnailable(file)) ThumbnailCache.peek(file, targetPx) else null
     }
-    val bitmap by produceState<ImageBitmap?>(
-        initialValue = cached,
-        key1 = file.absolutePath,
-        key2 = file.lastModified(),
-        key3 = targetPx,
-    ) {
-        if (value == null && ThumbnailCache.isThumbnailable(file)) {
-            value = ThumbnailCache.loadThumbnail(context, file, targetPx)
+    var bitmap by remember(file.absolutePath, lastModified, targetPx) {
+        mutableStateOf(cached)
+    }
+    LaunchedEffect(file.absolutePath, lastModified, targetPx) {
+        if (bitmap == null && ThumbnailCache.isThumbnailable(file)) {
+            bitmap = ThumbnailCache.loadThumbnail(context, file, targetPx)
         }
     }
     return bitmap
