@@ -21,8 +21,8 @@ android {
         applicationId = "com.lilystation.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.3.0-alpha.1"
+        versionCode = 5
+        versionName = "0.3.0-alpha.2"
         resourceConfigurations += listOf("en", "in")
     }
 
@@ -59,7 +59,7 @@ android {
             isEnable = true
             reset()
             include("arm64-v8a", "armeabi-v7a")
-            isUniversalApk = false
+            isUniversalApk = true
         }
     }
 

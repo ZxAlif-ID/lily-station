@@ -90,6 +90,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -327,7 +328,8 @@ fun LilyStationApp() {
         scanTrigger++
     }
 
-    Scaffold(
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
@@ -674,44 +676,43 @@ fun LilyStationApp() {
         }
     }
 
-    // Full-screen Swipeable Photo & Video Gallery Viewer (ExoPlayer)
-    galleryState?.let { (items, initialIndex) ->
-        MediaGalleryViewer(
-            items = items,
-            initialIndex = initialIndex,
-            onDismiss = { galleryState = null },
-            onShowDetails = { file ->
-                galleryState = null
-                detailsFile = file
-            },
-            onShare = { file -> AndroidFileIntents.shareFiles(context, listOf(file)) },
-            onOpenExternal = { file -> AndroidFileIntents.openFile(context, file) },
-            onRequestDelete = { file ->
-                galleryState = null
-                deleteTargetFiles = listOf(file)
-            },
-        )
-    }
+        // Full-screen Swipeable Photo & Video Gallery Viewer (ExoPlayer)
+        galleryState?.let { (items, initialIndex) ->
+            MediaGalleryViewer(
+                items = items,
+                initialIndex = initialIndex,
+                onDismiss = { galleryState = null },
+                onShowDetails = { file ->
+                    detailsFile = file
+                },
+                onShare = { file -> AndroidFileIntents.shareFiles(context, listOf(file)) },
+                onOpenExternal = { file -> AndroidFileIntents.openFile(context, file) },
+                onRequestDelete = { file ->
+                    deleteTargetFiles = listOf(file)
+                },
+            )
+        }
 
-    // Shared Preview Dialog (PDF, Audio, Text, Archive, APK, Fallback)
-    previewFile?.let { file ->
-        FilePreviewDialog(
-            file = file,
-            onDismiss = { previewFile = null },
-            onOpenExternal = { AndroidFileIntents.openFile(context, it) },
-            onShare = { AndroidFileIntents.shareFiles(context, listOf(it)) },
-            onShowDetails = {
-                previewFile = null
-                detailsFile = it
-            },
-            onExtractRequest = { archive ->
-                previewFile = null
-                extractRequest = ExtractRequest(
-                    archiveFile = archive,
-                    destDir = archive.parentFile ?: explorerDir,
-                )
-            },
-        )
+        // Shared Preview Overlay (PDF, Audio, Text, Archive, APK, Fallback)
+        previewFile?.let { file ->
+            FilePreviewDialog(
+                file = file,
+                onDismiss = { previewFile = null },
+                onOpenExternal = { AndroidFileIntents.openFile(context, it) },
+                onShare = { AndroidFileIntents.shareFiles(context, listOf(it)) },
+                onShowDetails = {
+                    previewFile = null
+                    detailsFile = it
+                },
+                onExtractRequest = { archive ->
+                    previewFile = null
+                    extractRequest = ExtractRequest(
+                        archiveFile = archive,
+                        destDir = archive.parentFile ?: explorerDir,
+                    )
+                },
+            )
+        }
     }
 
     // Shared Details Sheet
@@ -721,7 +722,7 @@ fun LilyStationApp() {
             onDismiss = { detailsFile = null },
             onPreview = {
                 detailsFile = null
-                previewFile = it
+                openSinglePreview(it)
             },
             onRename = {
                 detailsFile = null
@@ -777,6 +778,16 @@ fun LilyStationApp() {
                     }
                     result.onSuccess { renamed ->
                         explorerSelectedPaths = emptySet()
+                        galleryState = galleryState?.let { (curItems, curIdx) ->
+                            val updated = curItems.map { item ->
+                                if (item.file.absolutePath == target.absolutePath) {
+                                    item.copy(file = renamed)
+                                } else {
+                                    item
+                                }
+                            }
+                            updated to curIdx
+                        }
                         refreshAfterFsMutation()
                         showMessage("Renamed to '${renamed.name}'")
                     }.onFailure { err ->
@@ -800,6 +811,15 @@ fun LilyStationApp() {
                     }
                     result.onSuccess { count ->
                         explorerSelectedPaths = emptySet()
+                        val deletedPaths = targets.map { it.absolutePath }.toSet()
+                        galleryState = galleryState?.let { (curItems, curIdx) ->
+                            val remaining = curItems.filterNot { it.file.absolutePath in deletedPaths }
+                            if (remaining.isEmpty()) {
+                                null
+                            } else {
+                                remaining to curIdx.coerceIn(0, remaining.lastIndex)
+                            }
+                        }
                         refreshAfterFsMutation()
                         showMessage("Deleted $count item(s)")
                     }.onFailure { err ->

@@ -6,6 +6,7 @@ import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.os.ParcelFileDescriptor
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -103,8 +104,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import com.lilystation.app.engine.ArchiveEngine
 import com.lilystation.app.engine.ArchiveEntryInfo
 import com.lilystation.app.engine.ChecksumEngine
@@ -157,72 +157,72 @@ fun FilePreviewDialog(
     val kind = remember(file) { classifyPreviewKind(file) }
     val sizeLabel = remember(file) { previewFormatBytes(file.length()) }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    BackHandler(onBack = onDismiss)
+
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(10f)
+            .pointerInput(Unit) { detectTapGestures {} },
+        color = MaterialTheme.colorScheme.surface,
     ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.surface,
-        ) {
-            Scaffold(
-                topBar = {
-                    TopAppBar(
-                        navigationIcon = {
-                            IconButton(onClick = onDismiss) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Close preview")
-                            }
-                        },
-                        title = {
-                            Column {
-                                Text(
-                                    text = file.name.ifEmpty { file.absolutePath },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = "$sizeLabel · ${kindLabel(kind)}",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        },
-                        actions = {
-                            IconButton(onClick = { onShowDetails(file) }) {
-                                Icon(Icons.Rounded.Info, contentDescription = "Details")
-                            }
-                            IconButton(onClick = { shareHandler(file) }) {
-                                Icon(Icons.Rounded.Share, contentDescription = "Share")
-                            }
-                            IconButton(onClick = { openHandler(file) }) {
-                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open with")
-                            }
-                        },
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    navigationIcon = {
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close preview")
+                        }
+                    },
+                    title = {
+                        Column {
+                            Text(
+                                text = file.name.ifEmpty { file.absolutePath },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "$sizeLabel · ${kindLabel(kind)}",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { onShowDetails(file) }) {
+                            Icon(Icons.Rounded.Info, contentDescription = "Details")
+                        }
+                        IconButton(onClick = { shareHandler(file) }) {
+                            Icon(Icons.Rounded.Share, contentDescription = "Share")
+                        }
+                        IconButton(onClick = { openHandler(file) }) {
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open with")
+                        }
+                    },
+                )
+            },
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                when (kind) {
+                    PreviewKind.IMAGE -> ImagePreviewPane(file = file, onOpenExternal = { openHandler(file) })
+                    PreviewKind.AUDIO -> AudioPreviewPane(file = file)
+                    PreviewKind.PDF -> PdfPreviewPane(file = file, onOpenExternal = { openHandler(file) })
+                    PreviewKind.TEXT -> TextPreviewPane(file = file)
+                    PreviewKind.ARCHIVE -> ArchivePreviewPane(
+                        file = file,
+                        onExtractRequest = { onExtractRequest(file) },
                     )
-                },
-            ) { innerPadding ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                ) {
-                    when (kind) {
-                        PreviewKind.IMAGE -> ImagePreviewPane(file = file, onOpenExternal = { openHandler(file) })
-                        PreviewKind.AUDIO -> AudioPreviewPane(file = file)
-                        PreviewKind.PDF -> PdfPreviewPane(file = file, onOpenExternal = { openHandler(file) })
-                        PreviewKind.TEXT -> TextPreviewPane(file = file)
-                        PreviewKind.ARCHIVE -> ArchivePreviewPane(
-                            file = file,
-                            onExtractRequest = { onExtractRequest(file) },
-                        )
-                        PreviewKind.APK -> ApkPreviewPane(file = file)
-                        PreviewKind.VIDEO -> VideoPreviewPane(file = file, onPlayExternal = { openHandler(file) })
-                        PreviewKind.BINARY -> FallbackPreviewPane(file = file, onOpenExternal = { openHandler(file) })
-                    }
+                    PreviewKind.APK -> ApkPreviewPane(file = file)
+                    PreviewKind.VIDEO -> VideoPreviewPane(file = file, onPlayExternal = { openHandler(file) })
+                    PreviewKind.BINARY -> FallbackPreviewPane(file = file, onOpenExternal = { openHandler(file) })
                 }
             }
         }

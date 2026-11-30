@@ -52,13 +52,13 @@ Android storage quickly fragments across social downloads, camera rolls, documen
 | **Backup** | Archives & Cleaner | • Material 3 animated wavy scan bar + large files review (`largeFiles`)<br>• **Real Archive Engine:** Zip-Slip-safe compression & extraction for **TAR.ZST** (`zstd-jni`), **7Z LZMA2** (`commons-compress`), **ZIP AES-256** (`zip4j`), **TAR.XZ**, plus inspect/extract for **TAR.GZ / TGZ / TAR.BZ2 / TAR**<br>• **Smart Junk Cleaner** (0-byte/temp/cache) & 2-stage **Duplicate Finder (SHA-256)** + dynamic scan rules |
 | **Vault** | Docs & Security | • Auto-indexed vault items, documents, and configuration backups (`INSTANT_VAULT`)<br>• **Biometric Vault Lock:** optional device biometric/PIN gate (`BiometricPrompt`)<br>• **Credentials Guard:** expandable alert card for sensitive files (`cookies.txt`, `*apikey*`, `.pem`, `.key`) with built-in preview & MD5/SHA-256 verification |
 
-### Built-in Previews & File Details (`FilePreviewDialog` & `FileDetailsSheet`)
-- **Images:** pinch/double-tap zoom and drag pan with resolution & size overlay.
+### Built-in Previews & File Details (`MediaGalleryViewer` & `FilePreviewDialog`)
+- **Photo & Video Gallery (`MediaGalleryViewer`):** swipe seamlessly across photos & videos in the same folder/filter, pinch/double-tap spring zoom, swipe-down dismiss, and built-in **Media3 ExoPlayer** video playback with `±10s` seek, double-tap scrubbing, `0.5x`–`2x` speed, repeat loop, and slim progress scrubber.
 - **Audio:** built-in `MediaPlayer` controls with Play/Pause, seek slider, and ±10s skip.
 - **PDF:** multi-page `PdfRenderer` viewer with page controls and pinch-to-zoom.
 - **Text & Code:** async reader up to 512 KB (`.md`, `.json`, `.kt`, `.py`, `.log`, `.yaml`, etc.) with *Copy All*.
 - **Archives & APKs:** archive entry browser with password unlock + *Extract…*, plus APK icon, version, SDK info, SHA-256, and **Install APK**.
-- **Details Sheet:** async folder sizing, R/W permissions, and streaming **MD5 + SHA-256** (`ChecksumEngine`) with one-tap copy.
+- **Details Sheet (`FileDetailsSheet`):** async folder sizing, R/W permissions, and streaming **MD5 + SHA-256** (`ChecksumEngine`) with one-tap copy.
 
 ---
 
@@ -83,7 +83,7 @@ End users do **not** need `gh` CLI or Android Studio:
 
 1. Open the [**Lily Station GitHub Releases**](https://github.com/ZxAlif-ID/lily-station/releases) page.
 2. Pick the latest release (or a tagged `alpha`/`beta`/`rc` **Pre-release** to preview upcoming builds).
-3. Under **Assets**, download `lily-station-v*-arm64-v8a.apk` (**recommended** for almost all modern Android phones; choose `armeabi-v7a` for legacy 32-bit devices). Release APKs use **R8 + ABI splits**.
+3. Under **Assets**, **3 R8 APK builds** are provided: download `lily-station-v*-arm64-v8a.apk` (**recommended** for almost all modern Android phones), `lily-station-v*-armeabi-v7a.apk` (legacy 32-bit devices), or `lily-station-v*-universal.apk` (universal fallback for any CPU ABI).
 4. *(Optional, recommended)* Download `SHA256SUMS.txt` or `MD5SUMS.txt` to verify APK integrity before installing:
    ```bash
    # Linux / macOS / Termux
@@ -117,7 +117,7 @@ gradle :core:model:test testDebugUnitTest
 gradle lintDebug assembleRelease
 ```
 
-Generated R8 APKs are output to `app/build/outputs/apk/release/` (`app-arm64-v8a-release.apk` & `app-armeabi-v7a-release.apk`).
+Generated R8 APKs are output to `app/build/outputs/apk/release/` (`app-arm64-v8a-release.apk`, `app-armeabi-v7a-release.apk`, and `app-universal-release.apk`).
 
 </details>
 

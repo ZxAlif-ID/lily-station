@@ -217,22 +217,32 @@ object ThumbnailCache {
         }
         var bmp = BitmapFactory.decodeFile(path, opts) ?: return null
 
-        if (ext == "jpg" || ext == "jpeg") {
-            val rotation = runCatching {
+        if (ext in setOf("jpg", "jpeg", "webp", "heic")) {
+            val matrix = runCatching {
                 when (ExifInterface(path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                    else -> 0f
+                    ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> Matrix().apply { postScale(-1f, 1f) }
+                    ExifInterface.ORIENTATION_ROTATE_180 -> Matrix().apply { postRotate(180f) }
+                    ExifInterface.ORIENTATION_FLIP_VERTICAL -> Matrix().apply { postScale(1f, -1f) }
+                    ExifInterface.ORIENTATION_TRANSPOSE -> Matrix().apply {
+                        postRotate(90f)
+                        postScale(-1f, 1f)
+                    }
+                    ExifInterface.ORIENTATION_ROTATE_90 -> Matrix().apply { postRotate(90f) }
+                    ExifInterface.ORIENTATION_TRANSVERSE -> Matrix().apply {
+                        postRotate(270f)
+                        postScale(-1f, 1f)
+                    }
+                    ExifInterface.ORIENTATION_ROTATE_270 -> Matrix().apply { postRotate(270f) }
+                    else -> null
                 }
-            }.getOrDefault(0f)
-            if (rotation != 0f) {
-                val rotated = Bitmap.createBitmap(
+            }.getOrNull()
+            if (matrix != null) {
+                val transformed = Bitmap.createBitmap(
                     bmp, 0, 0, bmp.width, bmp.height,
-                    Matrix().apply { postRotate(rotation) }, true,
+                    matrix, true,
                 )
-                if (rotated !== bmp) bmp.recycle()
-                bmp = rotated
+                if (transformed !== bmp) bmp.recycle()
+                bmp = transformed
             }
         }
         return bmp.asImageBitmap()

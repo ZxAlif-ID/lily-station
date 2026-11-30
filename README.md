@@ -52,13 +52,13 @@ Penyimpanan Android sering terpecah di berbagai folder unduhan, media sosial, do
 | **Backup** | Arsip & Pembersih | • Progress *wavy bar* Material 3 + daftar file besar (`largeFiles`)<br>• **Archive Engine Nyata:** kompresi & ekstraksi berproteksi Zip-Slip untuk **TAR.ZST** (`zstd-jni`), **7Z LZMA2** (`commons-compress`), **ZIP AES-256** (`zip4j`), **TAR.XZ**, serta inspeksi & ekstraksi **TAR.GZ / TGZ / TAR.BZ2 / TAR**<br>• **Smart Junk Cleaner** (file 0-byte/temp/cache) & **Duplicate Finder (SHA-256)** 2-tahap + aturan scan dinamis |
 | **Vault** | Dokumen & Keamanan | • Daftar otomatis dokumen, `Docs`, dan file sensitif (`INSTANT_VAULT`)<br>• **Biometric Vault Lock:** kunci biometrik/PIN perangkat opsional (`BiometricPrompt`)<br>• **Credentials Guard:** mendeteksi dan meninjau file sensitif (`cookies.txt`, `*apikey*`, `.pem`, `.key`) + pratinjau & checksum MD5/SHA-256 |
 
-### Pratinjau Bawaan & Detail File (`FilePreviewDialog` & `FileDetailsSheet`)
-- **Gambar:** zoom cubit/ketuk ganda dan geser, info resolusi & ukuran.
+### Pratinjau Bawaan & Detail File (`MediaGalleryViewer` & `FilePreviewDialog`)
+- **Galeri Foto & Video Bawaan (`MediaGalleryViewer`):** geser kiri/kanan antar foto & video dalam folder/filter yang sama, zoom cubit/ketuk ganda *spring-physics*, *swipe-down* untuk tutup, serta pemutar video **Media3 ExoPlayer** dengan `-10s`/`+10s`, *double-tap seek*, kecepatan `0.5x`–`2x`, loop, dan *slim scrubber*.
 - **Audio:** pemutar `MediaPlayer` bawaan dengan Play/Pause, seek slider, dan lompat ±10 detik.
 - **PDF:** viewer multi-halaman `PdfRenderer` dengan navigasi halaman dan zoom.
 - **Teks & Kode:** baca cepat hingga 512 KB (`.md`, `.json`, `.kt`, `.py`, `.log`, `.yaml`, dll.) dengan *Copy All*.
 - **Arsip & APK:** daftar isi arsip + dukungan kata sandi + *Extract…*, serta inspeksi ikon, versi, SDK, SHA-256, dan tombol **Install APK**.
-- **Sheet Detail:** ukuran folder async, izin baca/tulis, serta hitung & salin **MD5 + SHA-256** streaming (`ChecksumEngine`).
+- **Sheet Detail (`FileDetailsSheet`):** ukuran folder async, izin baca/tulis, serta hitung & salin **MD5 + SHA-256** streaming (`ChecksumEngine`).
 
 ---
 
@@ -83,7 +83,7 @@ Pengguna biasa **tidak perlu** menginstal `gh` CLI atau Android SDK:
 
 1. Buka halaman resmi [**GitHub Releases Lily Station**](https://github.com/ZxAlif-ID/lily-station/releases).
 2. Pilih rilis terbaru (atau *Pre-release* bertanda `alpha`/`beta`/`rc` untuk fitur paling baru).
-3. Di bagian **Assets**, unduh `lily-station-v*-arm64-v8a.apk` (**direkomendasikan** untuk hampir semua HP Android modern; pilih `armeabi-v7a` untuk perangkat 32-bit lama). Seluruh APK rilis sudah dioptimasi **R8 + ABI Split**.
+3. Di bagian **Assets**, tersedia **3 build APK R8**: unduh `lily-station-v*-arm64-v8a.apk` (**direkomendasikan** untuk hampir semua HP Android modern), `lily-station-v*-armeabi-v7a.apk` (perangkat 32-bit lama), atau `lily-station-v*-universal.apk` (kompatibel semua arsitektur CPU).
 4. *(Opsional, disarankan)* Unduh `SHA256SUMS.txt` atau `MD5SUMS.txt` untuk memverifikasi integritas file APK sebelum dipasang:
    ```bash
    # Linux / macOS / Termux
@@ -117,7 +117,7 @@ gradle :core:model:test testDebugUnitTest
 gradle lintDebug assembleRelease
 ```
 
-Output APK R8 berada di `app/build/outputs/apk/release/` (`app-arm64-v8a-release.apk` & `app-armeabi-v7a-release.apk`).
+Output APK R8 berada di `app/build/outputs/apk/release/` (`app-arm64-v8a-release.apk`, `app-armeabi-v7a-release.apk`, dan `app-universal-release.apk`).
 
 </details>
 

@@ -116,15 +116,23 @@ jobs:
 
           ARM64_SRC=$(ls app/build/outputs/apk/release/*arm64-v8a*.apk | head -n 1)
           ARMV7_SRC=$(ls app/build/outputs/apk/release/*armeabi-v7a*.apk | head -n 1)
+          UNIV_SRC=$(ls app/build/outputs/apk/release/*universal*.apk | head -n 1)
+          test -f "$ARM64_SRC"
+          test -f "$ARMV7_SRC"
+          test -f "$UNIV_SRC"
+
           ARM64_NAME="lily-station-${TAG}-arm64-v8a.apk"
           ARMV7_NAME="lily-station-${TAG}-armeabi-v7a.apk"
+          UNIV_NAME="lily-station-${TAG}-universal.apk"
 
           cp "$ARM64_SRC" "release-assets/${ARM64_NAME}"
           cp "$ARMV7_SRC" "release-assets/${ARMV7_NAME}"
+          cp "$UNIV_SRC" "release-assets/${UNIV_NAME}"
           ls -lh release-assets/*.apk
 
           echo "arm64_name=${ARM64_NAME}" >> "$GITHUB_OUTPUT"
           echo "armv7_name=${ARMV7_NAME}" >> "$GITHUB_OUTPUT"
+          echo "univ_name=${UNIV_NAME}" >> "$GITHUB_OUTPUT"
           echo "flavor_label=${FLAVOR_LABEL}" >> "$GITHUB_OUTPUT"
 
       - name: Generate and verify SHA256SUMS.txt and MD5SUMS.txt
@@ -144,6 +152,7 @@ jobs:
           SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
           ARM64_NAME: ${{ steps.build.outputs.arm64_name }}
           ARMV7_NAME: ${{ steps.build.outputs.armv7_name }}
+          UNIV_NAME: ${{ steps.build.outputs.univ_name }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
         run: |
@@ -159,6 +168,7 @@ jobs:
           short_sha = os.environ["SHORT_SHA"]
           arm64_name = os.environ["ARM64_NAME"]
           armv7_name = os.environ["ARMV7_NAME"]
+          univ_name = os.environ["UNIV_NAME"]
           repo = os.environ["REPO"]
           run_id = os.environ["RUN_ID"]
 
@@ -174,6 +184,7 @@ jobs:
           assets_dir = Path("release-assets")
           arm64_size = fmt_size((assets_dir / arm64_name).stat().st_size)
           armv7_size = fmt_size((assets_dir / armv7_name).stat().st_size)
+          univ_size = fmt_size((assets_dir / univ_name).stat().st_size)
           sha_lines = (assets_dir / "SHA256SUMS.txt").read_text(encoding="utf-8").strip().splitlines()
           md5_lines = (assets_dir / "MD5SUMS.txt").read_text(encoding="utf-8").strip().splitlines()
           sha_size = fmt_size((assets_dir / "SHA256SUMS.txt").stat().st_size)
@@ -203,6 +214,7 @@ jobs:
               "|---|---|---|",
               f"| `{arm64_name}` | {arm64_size} | **Direkomendasikan** untuk hampir semua HP Android modern (`arm64-v8a`, R8 optimized) |",
               f"| `{armv7_name}` | {armv7_size} | Untuk perangkat 32-bit (`armeabi-v7a`, R8 optimized) |",
+              f"| `{univ_name}` | {univ_size} | Kompatibel semua arsitektur CPU Android (`universal`, R8 optimized) |",
               f"| `SHA256SUMS.txt` | {sha_size} | Checksum SHA-256 resmi untuk semua APK |",
               f"| `MD5SUMS.txt` | {md5_size} | Checksum MD5 resmi untuk verifikasi cepat |",
               "",
@@ -212,6 +224,8 @@ jobs:
               f"- **`{arm64_name}` MD5:** `{md5_map.get(arm64_name, '')}`",
               f"- **`{armv7_name}` SHA-256:** `{sha_map.get(armv7_name, '')}`",
               f"- **`{armv7_name}` MD5:** `{md5_map.get(armv7_name, '')}`",
+              f"- **`{univ_name}` SHA-256:** `{sha_map.get(univ_name, '')}`",
+              f"- **`{univ_name}` MD5:** `{md5_map.get(univ_name, '')}`",
               "",
               "```bash",
               "# Linux / macOS / Termux",
@@ -227,7 +241,7 @@ jobs:
               "",
               "## Cara Instalasi",
               "",
-              f"1. Unduh `{arm64_name}` (atau `armeabi-v7a` untuk perangkat 32-bit lama) langsung dari daftar **Assets**.",
+              f"1. Unduh `{arm64_name}` (direkomendasikan untuk mayoritas perangkat), `{armv7_name}` (perangkat 32-bit), atau `{univ_name}` (universal) langsung dari daftar **Assets**.",
               "2. *(Opsional)* Verifikasi file unduhan dengan `SHA256SUMS.txt` atau `MD5SUMS.txt`.",
               "3. Buka file `.apk` di perangkat Android 10+ (izinkan pemasangan dari sumber tepercaya jika diminta).",
               "",

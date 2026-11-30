@@ -2,6 +2,16 @@
 
 Semua perubahan penting pada proyek **Lily Station** dicatat di berkas ini.
 
+## [0.3.0-alpha.2] - 2026-11-30
+
+### Fixed
+- **Edge-to-Edge Media & File Preview Centering:** Memindahkan `MediaGalleryViewer` dan `FilePreviewDialog` keluar dari jendela `Dialog` sekunder ke root `Box` di `MainActivity` (beserta `BackHandler` dan kontrol ikon *status/navigation bar* otomatis via `WindowCompat`), mengatasi bug tombol aksi yang tenggelam di bawah navigation bar serta status bar abu-abu.
+- **Swipe Gallery Foto Kiri/Kanan (`HorizontalPager`):** Mengganti `detectTransformGestures` yang memblokir geser horizontal dengan *handler* multi-touch terpadu (`awaitEachGesture`), sehingga geser antar foto pada zoom `1x` maupun saat mencapai tepi gambar zoom bekerja mulus, serta menambah penanganan orientasi EXIF penuh (`JPG/WebP/HEIC`).
+
+### Changed
+- **Redesain UI/UX Media3 Video Player & Photo Dock:** Menyatukan HUD video dan bar aksi ke satu *glass dock* bawah bebas tumpang-tindih lengkap dengan tombol `-10s` / `Play-Pause` / `+10s` tepat di tengah layar, *double-tap* kiri/kanan `±10s`, *custom slim Canvas seekbar*, toggle *Repeat/Loop*, serta *auto-hide* kontrol saat video diputar.
+- **Tiga Varian R8 Release APK:** Mengaktifkan `isUniversalApk = true` pada `splits.abi` beserta pipeline rilis untuk menghasilkan **3 APK** (`arm64-v8a`, `armeabi-v7a`, dan `universal`) dengan verifikasi `SHA256SUMS.txt` dan `MD5SUMS.txt` multi-file.
+
 ## [0.3.0-alpha.1] - 2026-11-30
 
 ### Added
