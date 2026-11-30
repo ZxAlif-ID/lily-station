@@ -161,6 +161,7 @@ fun HomeScreen(
     val junkBytes = remember(junkFiles) { junkFiles.sumOf { it.sizeBytes } }
     val largeFiles = scanResult?.largeFiles.orEmpty()
     val largeBytes = remember(largeFiles) { largeFiles.sumOf { it.sizeBytes } }
+    val treemapNodes = remember(scanResult) { StorageTreemapBuilder.build(scanResult) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -406,7 +407,6 @@ fun HomeScreen(
             }
         }
 
-        val treemapNodes = remember(scanResult) { StorageTreemapBuilder.build(scanResult) }
         if (treemapNodes.isNotEmpty()) {
             item(key = "storageTreemapSection") {
                 StorageTreemapCard(
