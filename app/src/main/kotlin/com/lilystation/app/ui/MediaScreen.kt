@@ -1,7 +1,6 @@
 package com.lilystation.app.ui
 
 import android.net.Uri
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -634,7 +633,7 @@ fun MediaScreen(
                 }
 
                 // Floating Jump-to-Top button
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = showJumpToTop,
                     enter = fadeIn(LilyMotion.EffectsSpring) + scaleIn(LilyMotion.TactileSpring),
                     exit = fadeOut(LilyMotion.EffectsSpring) + scaleOut(LilyMotion.EffectsSpring),
@@ -882,7 +881,7 @@ private fun MediaFastScrollRail(
         contentAlignment = Alignment.TopEnd,
     ) {
         // Floating Month/Year bubble while scrubbing
-        AnimatedVisibility(
+        androidx.compose.animation.AnimatedVisibility(
             visible = isDragging,
             enter = fadeIn(LilyMotion.EffectsSpring) + scaleIn(LilyMotion.TactileSpring),
             exit = fadeOut(LilyMotion.EffectsSpring) + scaleOut(LilyMotion.EffectsSpring),
