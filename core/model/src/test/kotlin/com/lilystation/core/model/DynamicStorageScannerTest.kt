@@ -197,7 +197,7 @@ class DynamicStorageScannerTest {
 
     @Test
     fun parsesDateOnlyPrefixWithPrecompiledRegex() {
-        val parsed = MediaFilenameParser.parse("/storage/emulated/0/DCIM/Camera/2026_08_17_123456.jpg")
+        val parsed = MediaFilenameParser.parse("/storage/emulated/0/DCIM/Camera/2026_08_17_20260817_123456.jpg")
         assertEquals(null, parsed.creator)
         assertEquals("2026-08-17", parsed.capturedDate)
 
