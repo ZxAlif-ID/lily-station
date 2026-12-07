@@ -44,7 +44,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -109,8 +108,9 @@ fun FileDetailsSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    val meta by produceState(initialValue = FileMetaSnapshot(), file.absolutePath) {
-        value = withContext(Dispatchers.IO) {
+    var meta by remember(file.absolutePath) { mutableStateOf(FileMetaSnapshot()) }
+    LaunchedEffect(file.absolutePath) {
+        meta = withContext(Dispatchers.IO) {
             FileMetaSnapshot(
                 isDir = file.isDirectory,
                 lengthBytes = file.length().coerceAtLeast(0L),

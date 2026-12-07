@@ -103,7 +103,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -207,8 +206,9 @@ fun FilePreviewDialog(
     } else {
         currentPageFile
     }
-    val activeFileSize by produceState(initialValue = 0L, activeFile.absolutePath) {
-        value = withContext(Dispatchers.IO) { activeFile.length().coerceAtLeast(0L) }
+    var activeFileSize by remember(activeFile.absolutePath) { mutableStateOf(0L) }
+    LaunchedEffect(activeFile.absolutePath) {
+        activeFileSize = withContext(Dispatchers.IO) { activeFile.length().coerceAtLeast(0L) }
     }
     val sizeLabel = remember(activeFileSize) { previewFormatBytes(activeFileSize) }
     val isCurrentFavorite = remember(favorites, activeFile.absolutePath) {
@@ -417,8 +417,9 @@ private fun ImagePreviewPane(file: File, onOpenExternal: () -> Unit) {
     var scale by remember(file) { mutableFloatStateOf(1f) }
     var offset by remember(file) { mutableStateOf(Offset.Zero) }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
-    val imageSizeBytes by produceState(initialValue = 0L, file.absolutePath) {
-        value = withContext(Dispatchers.IO) { file.length().coerceAtLeast(0L) }
+    var imageSizeBytes by remember(file.absolutePath) { mutableStateOf(0L) }
+    LaunchedEffect(file.absolutePath) {
+        imageSizeBytes = withContext(Dispatchers.IO) { file.length().coerceAtLeast(0L) }
     }
 
     LaunchedEffect(file) {
@@ -1802,8 +1803,9 @@ private fun ApkPreviewPane(file: File) {
                     )
                 }
 
-                val apkSizeBytes by produceState(initialValue = 0L, file.absolutePath) {
-                    value = withContext(Dispatchers.IO) { file.length().coerceAtLeast(0L) }
+                var apkSizeBytes by remember(file.absolutePath) { mutableStateOf(0L) }
+                LaunchedEffect(file.absolutePath) {
+                    apkSizeBytes = withContext(Dispatchers.IO) { file.length().coerceAtLeast(0L) }
                 }
                 ApkMetaLine("File Size", previewFormatBytes(apkSizeBytes))
 
@@ -1884,8 +1886,9 @@ private fun VideoPreviewPane(
 private fun FallbackPreviewPane(file: File, onOpenExternal: () -> Unit) {
     val category = remember(file) { previewCategoryOf(file) }
     val mime = remember(file) { AndroidFileIntents.getMimeType(file) }
-    val fileStats by produceState(initialValue = 0L to 0L, file.absolutePath) {
-        value = withContext(Dispatchers.IO) {
+    var fileStats by remember(file.absolutePath) { mutableStateOf(0L to 0L) }
+    LaunchedEffect(file.absolutePath) {
+        fileStats = withContext(Dispatchers.IO) {
             file.length().coerceAtLeast(0L) to file.lastModified()
         }
     }
