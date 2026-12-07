@@ -56,6 +56,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Visibility
@@ -73,9 +75,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,6 +90,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lilystation.app.engine.BrowserEntry
+import com.lilystation.app.engine.FavoritesStore
 import com.lilystation.app.engine.FileOpsEngine
 import com.lilystation.app.engine.FileSortOrder
 import com.lilystation.app.preview.GalleryMediaItem
@@ -96,6 +101,7 @@ import com.lilystation.core.designsystem.component.FileListRow
 import com.lilystation.core.designsystem.component.SelectionActionBar
 import com.lilystation.core.model.FileCategory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -134,6 +140,9 @@ fun FilesExplorerScreen(
     bottomBarPadding: Dp = 0.dp,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val favorites by FavoritesStore.favorites.collectAsState()
+    val favoritePaths = remember(favorites) { favorites.map { it.path }.toSet() }
     var sortOrder by remember { mutableStateOf(FileSortOrder.NAME_ASC) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var placesMenuExpanded by remember { mutableStateOf(false) }
@@ -351,11 +360,14 @@ fun FilesExplorerScreen(
                             onClick = {
                                 placesMenuExpanded = false
                                 val target = File(path)
-                                if (target.exists() && target.isDirectory) {
-                                    onSelectedPathsChange(emptySet())
-                                    onNavigateDir(target)
-                                } else {
-                                    onShowMessage("Folder does not exist yet: ${target.name}")
+                                scope.launch {
+                                    val valid = withContext(Dispatchers.IO) { target.exists() && target.isDirectory }
+                                    if (valid) {
+                                        onSelectedPathsChange(emptySet())
+                                        onNavigateDir(target)
+                                    } else {
+                                        onShowMessage("Folder does not exist yet: ${target.name}")
+                                    }
                                 }
                             },
                         )
@@ -387,11 +399,14 @@ fun FilesExplorerScreen(
                                 },
                                 onClick = {
                                     placesMenuExpanded = false
-                                    if (pinFile.exists() && pinFile.isDirectory) {
-                                        onSelectedPathsChange(emptySet())
-                                        onNavigateDir(pinFile)
-                                    } else {
-                                        onShowMessage("Pinned folder no longer exists")
+                                    scope.launch {
+                                        val valid = withContext(Dispatchers.IO) { pinFile.exists() && pinFile.isDirectory }
+                                        if (valid) {
+                                            onSelectedPathsChange(emptySet())
+                                            onNavigateDir(pinFile)
+                                        } else {
+                                            onShowMessage("Pinned folder no longer exists")
+                                        }
                                     }
                                 },
                             )
@@ -854,8 +869,10 @@ fun FilesExplorerScreen(
                         )
 
                         if (menuTargetEntry?.path == entry.path) {
+                            val isFav = !entry.isDirectory && entry.path in favoritePaths
                             EntryOverflowMenu(
                                 entry = entry,
+                                isFavorite = isFav,
                                 expanded = true,
                                 onDismiss = { menuTargetEntry = null },
                                 onOpenOrPreview = {
@@ -864,6 +881,19 @@ fun FilesExplorerScreen(
                                         onNavigateDir(entry.file)
                                     } else {
                                         openEntryPreview(entry)
+                                    }
+                                },
+                                onToggleFavorite = {
+                                    menuTargetEntry = null
+                                    scope.launch {
+                                        val added = FavoritesStore.toggle(entry.file)
+                                        onShowMessage(
+                                            if (added) {
+                                                "Added '${entry.name}' to Favorites"
+                                            } else {
+                                                "Removed '${entry.name}' from Favorites"
+                                            },
+                                        )
                                     }
                                 },
                                 onOpenWith = {
@@ -916,9 +946,11 @@ fun FilesExplorerScreen(
 @Composable
 private fun EntryOverflowMenu(
     entry: BrowserEntry,
+    isFavorite: Boolean,
     expanded: Boolean,
     onDismiss: () -> Unit,
     onOpenOrPreview: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onOpenWith: () -> Unit,
     onExtract: () -> Unit,
     onRename: () -> Unit,
@@ -944,6 +976,17 @@ private fun EntryOverflowMenu(
             onClick = onOpenOrPreview,
         )
         if (!entry.isDirectory) {
+            DropdownMenuItem(
+                text = { Text(if (isFavorite) "Remove from Favorites" else "Add to Favorites") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                        contentDescription = null,
+                        tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                onClick = onToggleFavorite,
+            )
             DropdownMenuItem(
                 text = { Text("Open With") },
                 leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },

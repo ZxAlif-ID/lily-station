@@ -53,6 +53,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,6 +80,7 @@ import com.lilystation.core.model.FileCategory
 import com.lilystation.core.model.ScanRulesConfig
 import com.lilystation.core.model.StorageScanResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -101,8 +103,7 @@ private enum class BackupSubTab(val label: String) {
 fun BackupArchiveScreen(
     hasStorageAccess: Boolean,
     isScanning: Boolean,
-    scanProgressCount: Int,
-    scanFolderLabel: String,
+    scanProgressFlow: StateFlow<ScanProgressSnapshot>,
     scanResult: StorageScanResult?,
     scanConfig: ScanRulesConfig,
     focusSection: BackupSectionTarget,
@@ -228,31 +229,7 @@ fun BackupArchiveScreen(
         }
 
         if (isScanning) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 6.dp),
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = "Indexing $scanProgressCount files${if (scanFolderLabel.isNotBlank()) " · $scanFolderLabel" else ""}",
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    AnimatedWavyProgressBar(
-                        progress = 0.58f,
-                        active = true,
-                        activeColor = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
+            BackupScanProgressBanner(scanProgressFlow = scanProgressFlow)
         }
 
         if (activeSubTab == BackupSubTab.CLEAN) {
@@ -614,8 +591,12 @@ fun BackupArchiveScreen(
                         if (redundantSimilar.isNotEmpty()) {
                             Button(
                                 onClick = {
-                                    val files = redundantSimilar.map { File(it.path) }.filter { it.exists() }
-                                    if (files.isNotEmpty()) onMoveToTrash(files)
+                                    scope.launch {
+                                        val files = withContext(Dispatchers.IO) {
+                                            redundantSimilar.map { File(it.path) }.filter { it.exists() }
+                                        }
+                                        if (files.isNotEmpty()) onMoveToTrash(files)
+                                    }
                                 },
                                 modifier = Modifier.weight(1f),
                             ) {
@@ -1088,8 +1069,8 @@ fun BackupArchiveScreen(
                         confirmCleanJunk = false
                         isCleaningJunk = true
                         scope.launch {
-                            val targets = junkFiles.map { File(it.path) }.filter { it.exists() }
                             val result = withContext(Dispatchers.IO) {
+                                val targets = junkFiles.map { File(it.path) }.filter { it.exists() }
                                 FileOpsEngine.deleteAll(targets)
                             }
                             isCleaningJunk = false
@@ -1126,8 +1107,8 @@ fun BackupArchiveScreen(
                     onClick = {
                         confirmCleanDupes = false
                         scope.launch {
-                            val targets = redundant.map { File(it.path) }.filter { it.exists() }
                             val result = withContext(Dispatchers.IO) {
+                                val targets = redundant.map { File(it.path) }.filter { it.exists() }
                                 FileOpsEngine.deleteAll(targets)
                             }
                             result.onSuccess { count ->
@@ -1306,6 +1287,38 @@ private fun RuleToggleRow(
                 )
             }
             Switch(checked = checked, onCheckedChange = onCheckedChange)
+        }
+    }
+}
+
+@Composable
+private fun BackupScanProgressBanner(
+    scanProgressFlow: StateFlow<ScanProgressSnapshot>,
+) {
+    val scanProgress by scanProgressFlow.collectAsState()
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 6.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "Indexing ${scanProgress.count} files${if (scanProgress.folderLabel.isNotBlank()) " · ${scanProgress.folderLabel}" else ""}",
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            AnimatedWavyProgressBar(
+                progress = 0.58f,
+                active = true,
+                activeColor = MaterialTheme.colorScheme.primary,
+            )
         }
     }
 }

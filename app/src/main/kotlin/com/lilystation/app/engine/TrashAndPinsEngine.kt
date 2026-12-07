@@ -7,7 +7,11 @@ import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.Locale
@@ -31,144 +35,211 @@ object TrashEngine {
     private const val TRASH_DIR_NAME = ".lily_trash"
     private const val MANIFEST_NAME = "manifest.tsv"
     private const val DAY_MS = 24L * 60L * 60L * 1000L
+    private val manifestMutex = Mutex()
 
     fun defaultTrashDir(): File = File(Environment.getExternalStorageDirectory(), TRASH_DIR_NAME)
 
-    fun listTrash(trashDir: File = defaultTrashDir()): List<TrashEntry> {
-        if (!trashDir.exists() || !trashDir.isDirectory) return emptyList()
-        val entries = readManifest(trashDir)
-        val live = entries.filter { File(trashDir, it.trashedName).exists() }
-        if (live.size != entries.size) {
-            writeManifest(trashDir, live)
+    fun listTrash(trashDir: File = defaultTrashDir()): List<TrashEntry> = runBlocking {
+        manifestMutex.withLock {
+            if (!trashDir.exists() || !trashDir.isDirectory) return@withLock emptyList()
+            val entries = readManifest(trashDir)
+            val live = entries.filter { File(trashDir, it.trashedName).exists() }
+            if (live.size != entries.size) {
+                writeManifestAtomic(trashDir, live)
+            }
+            live.sortedByDescending { it.deletedAtMs }
         }
-        return live.sortedByDescending { it.deletedAtMs }
     }
 
     fun moveToTrash(
         files: List<File>,
         trashDir: File = defaultTrashDir(),
         nowMs: Long = System.currentTimeMillis(),
+        context: Context? = null,
     ): Result<Int> = runCatching {
         if (files.isEmpty()) return@runCatching 0
-        ensureTrashRoot(trashDir)
-        val entries = readManifest(trashDir).toMutableList()
-        var moved = 0
+        val scannedPaths = mutableListOf<String>()
+        val moved = runBlocking {
+            manifestMutex.withLock {
+                ensureTrashRoot(trashDir)
+                val entries = readManifest(trashDir).toMutableList()
+                var count = 0
+                var dirty = false
+                try {
+                    for (src in files) {
+                        if (!src.exists()) continue
+                        val canonicalTrash = trashDir.canonicalFile
+                        if (src.canonicalFile == canonicalTrash || src.canonicalFile.parentFile == canonicalTrash) {
+                            continue
+                        }
+                        val id = UUID.randomUUID().toString().replace("-", "").take(12)
+                        val safeName = src.name.ifBlank { "item" }
+                        val trashedName = "${id}__$safeName"
+                        val dest = File(trashDir, trashedName)
+                        val bytes = measureSize(src)
+                        val isDir = src.isDirectory
 
-        for (src in files) {
-            if (!src.exists()) continue
-            val canonicalTrash = trashDir.canonicalFile
-            if (src.canonicalFile == canonicalTrash || src.canonicalFile.parentFile == canonicalTrash) {
-                continue
+                        if (!movePath(src, dest)) {
+                            throw IllegalStateException("Cannot move '${src.name}' to Trash")
+                        }
+
+                        entries.add(
+                            TrashEntry(
+                                id = id,
+                                originalPath = src.absolutePath,
+                                originalName = safeName,
+                                trashedName = trashedName,
+                                sizeBytes = bytes,
+                                deletedAtMs = nowMs,
+                                isDirectory = isDir,
+                            ),
+                        )
+                        scannedPaths.add(src.absolutePath)
+                        count++
+                        dirty = true
+                    }
+                } finally {
+                    if (dirty) {
+                        writeManifestAtomic(trashDir, entries)
+                    }
+                }
+                count
             }
-            val id = UUID.randomUUID().toString().replace("-", "").take(12)
-            val safeName = src.name.ifBlank { "item" }
-            val trashedName = "${id}__$safeName"
-            val dest = File(trashDir, trashedName)
-            val bytes = measureSize(src)
-            val isDir = src.isDirectory
-
-            if (!movePath(src, dest)) {
-                throw IllegalStateException("Cannot move '${src.name}' to Trash")
-            }
-
-            entries.add(
-                TrashEntry(
-                    id = id,
-                    originalPath = src.absolutePath,
-                    originalName = safeName,
-                    trashedName = trashedName,
-                    sizeBytes = bytes,
-                    deletedAtMs = nowMs,
-                    isDirectory = isDir,
-                ),
-            )
-            moved++
         }
-        writeManifest(trashDir, entries)
+        notifyMediaScanner(context, scannedPaths)
         moved
     }
 
     fun restore(
         targets: List<TrashEntry>,
         trashDir: File = defaultTrashDir(),
+        context: Context? = null,
     ): Result<Int> = runCatching {
         if (targets.isEmpty()) return@runCatching 0
         val targetIds = targets.map { it.id }.toSet()
-        val entries = readManifest(trashDir).toMutableList()
-        var restored = 0
-
-        val iterator = entries.iterator()
-        while (iterator.hasNext()) {
-            val entry = iterator.next()
-            if (entry.id !in targetIds) continue
-            val trashedFile = File(trashDir, entry.trashedName)
-            if (!trashedFile.exists()) {
-                iterator.remove()
-                continue
+        val restoredPaths = mutableListOf<String>()
+        val restored = runBlocking {
+            manifestMutex.withLock {
+                val entries = readManifest(trashDir).toMutableList()
+                var count = 0
+                var dirty = false
+                try {
+                    val iterator = entries.iterator()
+                    while (iterator.hasNext()) {
+                        val entry = iterator.next()
+                        if (entry.id !in targetIds) continue
+                        val trashedFile = File(trashDir, entry.trashedName)
+                        if (!trashedFile.exists()) {
+                            iterator.remove()
+                            dirty = true
+                            continue
+                        }
+                        val origFile = File(entry.originalPath)
+                        val parent = origFile.parentFile ?: continue
+                        if (!parent.exists() && !parent.mkdirs()) {
+                            throw IllegalStateException("Cannot recreate original folder: ${parent.absolutePath}")
+                        }
+                        val dest = resolveRestoreDestination(parent, entry.originalName)
+                        if (!movePath(trashedFile, dest)) {
+                            throw IllegalStateException("Failed to restore '${entry.originalName}'")
+                        }
+                        iterator.remove()
+                        restoredPaths.add(dest.absolutePath)
+                        count++
+                        dirty = true
+                    }
+                } finally {
+                    if (dirty) {
+                        writeManifestAtomic(trashDir, entries)
+                    }
+                }
+                count
             }
-            val origFile = File(entry.originalPath)
-            val parent = origFile.parentFile ?: continue
-            if (!parent.exists() && !parent.mkdirs()) {
-                throw IllegalStateException("Cannot recreate original folder: ${parent.absolutePath}")
-            }
-            val dest = resolveRestoreDestination(parent, entry.originalName)
-            if (!movePath(trashedFile, dest)) {
-                throw IllegalStateException("Failed to restore '${entry.originalName}'")
-            }
-            iterator.remove()
-            restored++
         }
-        writeManifest(trashDir, entries)
+        notifyMediaScanner(context, restoredPaths)
         restored
     }
 
     fun deletePermanently(
         targets: List<TrashEntry>,
         trashDir: File = defaultTrashDir(),
+        context: Context? = null,
     ): Result<Int> = runCatching {
         if (targets.isEmpty()) return@runCatching 0
         val targetIds = targets.map { it.id }.toSet()
-        val entries = readManifest(trashDir).toMutableList()
-        var deleted = 0
-
-        val iterator = entries.iterator()
-        while (iterator.hasNext()) {
-            val entry = iterator.next()
-            if (entry.id !in targetIds) continue
-            val trashedFile = File(trashDir, entry.trashedName)
-            val ok = !trashedFile.exists() || trashedFile.deleteRecursively()
-            if (ok) {
-                iterator.remove()
-                deleted++
+        val deletedPaths = mutableListOf<String>()
+        val deleted = runBlocking {
+            manifestMutex.withLock {
+                val entries = readManifest(trashDir).toMutableList()
+                var count = 0
+                var dirty = false
+                try {
+                    val iterator = entries.iterator()
+                    while (iterator.hasNext()) {
+                        val entry = iterator.next()
+                        if (entry.id !in targetIds) continue
+                        val trashedFile = File(trashDir, entry.trashedName)
+                        val ok = !trashedFile.exists() || trashedFile.deleteRecursively()
+                        if (ok) {
+                            iterator.remove()
+                            deletedPaths.add(entry.originalPath)
+                            count++
+                            dirty = true
+                        }
+                    }
+                } finally {
+                    if (dirty) {
+                        writeManifestAtomic(trashDir, entries)
+                    }
+                }
+                count
             }
         }
-        writeManifest(trashDir, entries)
+        notifyMediaScanner(context, deletedPaths)
         deleted
     }
 
-    fun emptyTrash(trashDir: File = defaultTrashDir()): Result<Int> = runCatching {
-        if (!trashDir.exists()) return@runCatching 0
-        val entries = readManifest(trashDir)
-        var removed = 0
-        trashDir.listFiles()?.forEach { child ->
-            if (child.name == ".nomedia" || child.name == MANIFEST_NAME) return@forEach
-            if (child.deleteRecursively()) removed++
+    fun emptyTrash(
+        trashDir: File = defaultTrashDir(),
+        context: Context? = null,
+    ): Result<Int> = runCatching {
+        val originalPaths = mutableListOf<String>()
+        val removedCount = runBlocking {
+            manifestMutex.withLock {
+                if (!trashDir.exists()) return@withLock 0
+                val entries = readManifest(trashDir)
+                entries.forEach { originalPaths.add(it.originalPath) }
+                var removed = 0
+                trashDir.listFiles()?.forEach { child ->
+                    if (child.name == ".nomedia" || child.name == MANIFEST_NAME || child.name == "$MANIFEST_NAME.tmp") {
+                        return@forEach
+                    }
+                    if (child.deleteRecursively()) removed++
+                }
+                writeManifestAtomic(trashDir, emptyList())
+                maxOf(removed, entries.size)
+            }
         }
-        writeManifest(trashDir, emptyList())
-        maxOf(removed, entries.size)
+        notifyMediaScanner(context, originalPaths)
+        removedCount
     }
 
     fun purgeExpired(
         maxAgeDays: Int = 30,
         nowMs: Long = System.currentTimeMillis(),
         trashDir: File = defaultTrashDir(),
+        context: Context? = null,
     ): Int {
         if (!trashDir.exists()) return 0
         val maxAgeMs = maxAgeDays.coerceAtLeast(1) * DAY_MS
-        val entries = readManifest(trashDir)
-        val expired = entries.filter { (nowMs - it.deletedAtMs) > maxAgeMs }
+        val expired = runBlocking {
+            manifestMutex.withLock {
+                if (!trashDir.exists()) emptyList()
+                else readManifest(trashDir).filter { (nowMs - it.deletedAtMs) > maxAgeMs }
+            }
+        }
         if (expired.isEmpty()) return 0
-        return deletePermanently(expired, trashDir).getOrDefault(0)
+        return deletePermanently(expired, trashDir, context).getOrDefault(0)
     }
 
     fun daysRemaining(entry: TrashEntry, maxAgeDays: Int = 30, nowMs: Long = System.currentTimeMillis()): Int {
@@ -204,10 +275,11 @@ object TrashEngine {
         }.getOrDefault(emptyList())
     }
 
-    private fun writeManifest(trashDir: File, entries: List<TrashEntry>) {
+    private fun writeManifestAtomic(trashDir: File, entries: List<TrashEntry>) {
         ensureTrashRoot(trashDir)
         val file = File(trashDir, MANIFEST_NAME)
-        val lines = entries.map { e ->
+        val tmpFile = File(trashDir, "$MANIFEST_NAME.tmp")
+        val payload = entries.joinToString("\n") { e ->
             listOf(
                 e.id,
                 e.deletedAtMs.toString(),
@@ -218,7 +290,27 @@ object TrashEngine {
                 encodeB64(e.trashedName),
             ).joinToString("\t")
         }
-        file.writeText(lines.joinToString("\n"), StandardCharsets.UTF_8)
+        FileOutputStream(tmpFile).use { fos ->
+            fos.write(payload.toByteArray(StandardCharsets.UTF_8))
+            fos.flush()
+            runCatching { fos.fd.sync() }
+        }
+        if (!tmpFile.renameTo(file)) {
+            tmpFile.copyTo(file, overwrite = true)
+            tmpFile.delete()
+        }
+    }
+
+    private fun notifyMediaScanner(context: Context?, paths: List<String>) {
+        if (context == null || paths.isEmpty()) return
+        runCatching {
+            MediaScannerConnection.scanFile(
+                context.applicationContext,
+                paths.distinct().toTypedArray(),
+                null,
+                null,
+            )
+        }
     }
 
     private fun encodeB64(text: String): String =
@@ -319,6 +411,7 @@ data class InstalledAppInfo(
  * into `/sdcard/Lily/APK-Backups/`.
  */
 object ApkExtractorEngine {
+    private val safeNameRegex = Regex("[^A-Za-z0-9._-]+")
     fun loadInstalledApps(context: Context, includeSystem: Boolean = false): List<InstalledAppInfo> {
         val pm = context.applicationContext.packageManager
         val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -375,8 +468,8 @@ object ApkExtractorEngine {
         require(src.isFile) { "Source APK unreadable: ${app.sourceApkPath}" }
 
         val outDir = resolveBackupDir(context)
-        val safeLabel = app.appName.replace(Regex("[^A-Za-z0-9._-]+"), "_").trim('_').ifEmpty { app.packageName }
-        val safeVer = app.versionName.replace(Regex("[^A-Za-z0-9._-]+"), "_")
+        val safeLabel = app.appName.replace(safeNameRegex, "_").trim('_').ifEmpty { app.packageName }
+        val safeVer = app.versionName.replace(safeNameRegex, "_")
         var dest = File(outDir, "${safeLabel}_v${safeVer}.apk")
         var idx = 1
         while (dest.exists()) {

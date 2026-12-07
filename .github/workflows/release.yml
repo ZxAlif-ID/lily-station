@@ -94,6 +94,7 @@ jobs:
         id: build
         env:
           TAG: ${{ steps.meta.outputs.tag }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -102,6 +103,7 @@ jobs:
           mkdir -p release-assets
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            REQUIRE_RELEASE_SIGNING="true" \
             RELEASE_KEYSTORE_PATH="$RUNNER_TEMP/release.jks" \
             RELEASE_KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD" \
             RELEASE_KEY_ALIAS="$KEY_ALIAS" \
@@ -109,9 +111,15 @@ jobs:
               gradle assembleRelease --stacktrace
             rm -f "$RUNNER_TEMP/release.jks"
             FLAVOR_LABEL="release-signed (R8 + ABI split)"
-          else
-            gradle assembleRelease --stacktrace
+          elif [ "$PRERELEASE" = "true" ]; then
+            echo "::warning::Release keystore secrets are missing; building preview-signed pre-release APK for ${TAG} using debug key."
+            REQUIRE_RELEASE_SIGNING="false" \
+              gradle assembleRelease --stacktrace
             FLAVOR_LABEL="release-r8 · preview-signed (R8 + ABI split)"
+          else
+            echo "::error::Release keystore secrets are required for stable release tag ${TAG}."
+            REQUIRE_RELEASE_SIGNING="true" gradle assembleRelease --stacktrace
+            exit 1
           fi
 
           ARM64_SRC=$(ls app/build/outputs/apk/release/*arm64-v8a*.apk | head -n 1)

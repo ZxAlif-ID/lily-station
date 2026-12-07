@@ -81,6 +81,8 @@ import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -94,6 +96,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -152,6 +155,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.lilystation.app.R
+import com.lilystation.app.engine.FavoritesStore
 import com.lilystation.app.util.AndroidFileIntents
 import com.lilystation.app.util.LilyDiagnostics
 import com.lilystation.core.designsystem.theme.LilyMotion
@@ -207,6 +211,7 @@ fun MediaGalleryViewer(
     onCaptureVideoFrame: ((File, Long) -> Unit)? = null,
     onVideoFrameSaved: ((File) -> Unit)? = null,
     onRequestVideoTrim: ((File, Long) -> Unit)? = null,
+    onToggleFavorite: ((File) -> Unit)? = null,
 ) {
     if (items.isEmpty()) {
         LaunchedEffect(Unit) { onDismiss() }
@@ -222,6 +227,10 @@ fun MediaGalleryViewer(
 
     val scope = rememberCoroutineScope()
     val view = LocalView.current
+    val favorites by FavoritesStore.favorites.collectAsState()
+    val isCurrentFavorite = remember(favorites, currentItem.file.absolutePath) {
+        favorites.any { it.path == currentItem.file.absolutePath }
+    }
 
     var chromeVisible by remember { mutableStateOf(true) }
     var isCurrentZoomed by remember { mutableStateOf(false) }
@@ -598,6 +607,21 @@ fun MediaGalleryViewer(
                             )
                         }
                         Spacer(Modifier.width(4.dp))
+                    }
+                    IconButton(
+                        onClick = {
+                            if (onToggleFavorite != null) {
+                                onToggleFavorite(currentItem.file)
+                            } else {
+                                scope.launch { FavoritesStore.toggle(currentItem.file) }
+                            }
+                        },
+                    ) {
+                        Icon(
+                            imageVector = if (isCurrentFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                            contentDescription = if (isCurrentFavorite) "Remove from Favorites" else "Add to Favorites",
+                            tint = if (isCurrentFavorite) Color(0xFFFFD54F) else Color.White,
+                        )
                     }
                     IconButton(onClick = { onShowDetails(currentItem.file) }) {
                         Icon(

@@ -20,6 +20,7 @@ object MediaFilenameParser {
         """^(.+?)_(\d{4})_?(\d{2})_?(\d{2})_\d+.*?(\s\(\d+\))?\.\w+$"""
     )
     private val duplicateSuffixRegex = Regex("""\s\(\d+\)\.\w+$""")
+    private val dateOnlyPrefixRegex = Regex("""\d{4}_\d{2}_\d{2}""")
 
     fun parse(rawPath: String): ParsedMediaItem {
         val normalized = rawPath.replace('\\', '/')
@@ -57,7 +58,7 @@ object MediaFilenameParser {
             val rawCreator = match.groupValues[1]
             val creator = if (rawCreator.equals("IMG", ignoreCase = true) ||
                 rawCreator.equals("VID", ignoreCase = true) ||
-                rawCreator.matches(Regex("""\d{4}_\d{2}_\d{2}"""))
+                dateOnlyPrefixRegex.matches(rawCreator)
             ) {
                 null
             } else {

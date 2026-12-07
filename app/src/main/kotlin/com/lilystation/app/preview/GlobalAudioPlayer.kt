@@ -2,6 +2,7 @@ package com.lilystation.app.preview
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
@@ -68,10 +69,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -113,9 +116,12 @@ object GlobalAudioPlayer {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
     private var fallbackPlayer: ExoPlayer? = null
+    private var appContextRef: Context? = null
     private var pendingQueueRequest: Pair<List<File>, Int>? = null
     private var loadTrackJob: Job? = null
     private var metaTrackJob: Job? = null
+    private var queueMetaJob: Job? = null
+    private var sleepTimerJob: Job? = null
 
     private fun activePlayer(): Player? = mediaController ?: fallbackPlayer
 
@@ -215,20 +221,32 @@ object GlobalAudioPlayer {
      * Attaches cleanly to an active track or starts playback with [queue].
      */
     fun attachOrPlay(context: Context, file: File, queue: List<File> = emptyList()) {
-        if (!file.isFile) return
+        val appCtx = context.applicationContext
+        appContextRef = appCtx
         val effectiveQueue = normalizeQueue(file, queue)
         val startIdx = effectiveQueue.indexOfFirst { it.absolutePath == file.absolutePath }.coerceAtLeast(0)
         val current = _state.value
         val active = activePlayer()
         if (current.file?.absolutePath == file.absolutePath && active != null && current.errorMsg == null) {
-            if (effectiveQueue.size > 1 && current.queue.size <= 1) {
-                // Upgrade single-file queue silently? Keep playback uninterrupted unless queue explicitly differs
-                _state.update { it.copy(queue = listOf(file), currentIndex = 0) }
+            val currentPaths = current.queue.map { it.absolutePath }
+            val nextPaths = effectiveQueue.map { it.absolutePath }
+            if (effectiveQueue.size > 1 && nextPaths != currentPaths) {
+                if (current.queue.size <= 1) {
+                    val beforeItems = effectiveQueue.subList(0, startIdx).map { buildMediaItem(it, null) }
+                    val afterItems = effectiveQueue.subList(startIdx + 1, effectiveQueue.size).map { buildMediaItem(it, null) }
+                    if (beforeItems.isNotEmpty()) active.addMediaItems(0, beforeItems)
+                    if (afterItems.isNotEmpty()) active.addMediaItems(afterItems)
+                    _state.update { it.copy(queue = effectiveQueue, currentIndex = startIdx) }
+                    populateRemainingQueueMetadata(active, effectiveQueue, startIdx)
+                } else {
+                    playQueue(appCtx, effectiveQueue, startIdx)
+                    return
+                }
             }
             refreshProgress()
             return
         }
-        playQueue(context, effectiveQueue, startIdx)
+        playQueue(appCtx, effectiveQueue, startIdx)
     }
 
     fun play(context: Context, file: File) {
@@ -236,39 +254,49 @@ object GlobalAudioPlayer {
     }
 
     fun playQueue(context: Context, files: List<File>, startIndex: Int = 0) {
-        val valid = files.filter { it.isFile }
-        if (valid.isEmpty()) return
-        val safeIdx = startIndex.coerceIn(0, valid.lastIndex)
-        val target = valid[safeIdx]
+        if (files.isEmpty()) return
         val appCtx = context.applicationContext
+        appContextRef = appCtx
+        val targetCandidate = files[startIndex.coerceIn(0, files.lastIndex)]
 
-        LilyDiagnostics.log("Audio", "Play ${target.name} (${safeIdx + 1}/${valid.size})")
         loadTrackJob?.cancel()
         metaTrackJob?.cancel()
+        queueMetaJob?.cancel()
 
-        _state.update {
-            it.copy(
-                file = target,
-                queue = valid,
-                currentIndex = safeIdx,
-                title = target.nameWithoutExtension,
-                artist = "",
-                album = "",
-                qualitySpec = target.extension.uppercase(Locale.ROOT),
-                artworkBitmap = null,
-                artworkTintArgb = null,
-                isPlaying = true,
-                isReady = false,
-                positionMs = 0L,
-                durationMs = 0L,
-                errorMsg = null,
-            )
+        loadTrackJob = scope.launch {
+            val valid = withContext(Dispatchers.IO) { files.filter { it.isFile } }
+            if (valid.isEmpty()) return@launch
+            val resolvedIdx = valid.indexOfFirst { it.absolutePath == targetCandidate.absolutePath }
+                .let { if (it >= 0) it else startIndex.coerceIn(0, valid.lastIndex) }
+            val target = valid[resolvedIdx]
+
+            LilyDiagnostics.log("Audio", "Play ${target.name} (${resolvedIdx + 1}/${valid.size})")
+
+            _state.update {
+                it.copy(
+                    file = target,
+                    queue = valid,
+                    currentIndex = resolvedIdx,
+                    title = target.nameWithoutExtension,
+                    artist = "",
+                    album = "",
+                    qualitySpec = target.extension.uppercase(Locale.ROOT),
+                    artworkBitmap = null,
+                    artworkTintArgb = null,
+                    isPlaying = true,
+                    isReady = false,
+                    positionMs = 0L,
+                    durationMs = 0L,
+                    errorMsg = null,
+                )
+            }
+
+            ensurePlayerAndStart(appCtx, valid, resolvedIdx)
         }
-
-        ensurePlayerAndStart(appCtx, valid, safeIdx)
     }
 
     private fun ensurePlayerAndStart(appCtx: Context, queue: List<File>, startIndex: Int) {
+        appContextRef = appCtx
         val existing = activePlayer()
         if (existing != null) {
             startPlaybackOnPlayer(existing, queue, startIndex)
@@ -324,25 +352,12 @@ object GlobalAudioPlayer {
 
     private fun startPlaybackOnPlayer(player: Player, queue: List<File>, startIndex: Int) {
         loadTrackJob?.cancel()
+        queueMetaJob?.cancel()
         loadTrackJob = scope.launch {
             val target = queue[startIndex]
             val startMeta = withContext(Dispatchers.IO) { readAudioMeta(target) }
             val mediaItems = queue.mapIndexed { index, f ->
-                val uri = ThumbnailCache.uriForPath(f.absolutePath) ?: Uri.fromFile(f)
-                val metaBuilder = MediaMetadata.Builder()
-                    .setTitle(if (index == startIndex) (startMeta?.title ?: f.nameWithoutExtension) else f.nameWithoutExtension)
-                if (index == startIndex && startMeta != null) {
-                    startMeta.artist?.let { metaBuilder.setArtist(it) }
-                    startMeta.album?.let { metaBuilder.setAlbumTitle(it) }
-                    startMeta.notificationArtworkJpeg?.let { bytes ->
-                        metaBuilder.setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-                    }
-                }
-                MediaItem.Builder()
-                    .setMediaId(f.absolutePath)
-                    .setUri(uri)
-                    .setMediaMetadata(metaBuilder.build())
-                    .build()
+                buildMediaItem(f, if (index == startIndex) startMeta else null)
             }
 
             if (startMeta != null && _state.value.file?.absolutePath == target.absolutePath) {
@@ -362,7 +377,44 @@ object GlobalAudioPlayer {
             player.setMediaItems(mediaItems, startIndex, 0L)
             player.prepare()
             player.play()
+
+            populateRemainingQueueMetadata(player, queue, startIndex)
         }
+    }
+
+    private fun populateRemainingQueueMetadata(player: Player, queue: List<File>, skipIndex: Int) {
+        if (queue.size <= 1) return
+        queueMetaJob?.cancel()
+        queueMetaJob = scope.launch {
+            for (i in queue.indices) {
+                if (!isActive) break
+                if (i == skipIndex) continue
+                val f = queue[i]
+                val meta = withContext(Dispatchers.IO) { readAudioMeta(f) } ?: continue
+                if (!isActive) break
+                if (i < player.mediaItemCount && player.getMediaItemAt(i).mediaId == f.absolutePath) {
+                    player.replaceMediaItem(i, buildMediaItem(f, meta))
+                }
+            }
+        }
+    }
+
+    private fun buildMediaItem(file: File, meta: AudioTrackMeta?): MediaItem {
+        val uri = ThumbnailCache.uriForPath(file.absolutePath) ?: Uri.fromFile(file)
+        val metaBuilder = MediaMetadata.Builder()
+            .setTitle(meta?.title ?: file.nameWithoutExtension)
+        if (meta != null) {
+            meta.artist?.let { metaBuilder.setArtist(it) }
+            meta.album?.let { metaBuilder.setAlbumTitle(it) }
+            meta.notificationArtworkJpeg?.let { bytes ->
+                metaBuilder.setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+            }
+        }
+        return MediaItem.Builder()
+            .setMediaId(file.absolutePath)
+            .setUri(uri)
+            .setMediaMetadata(metaBuilder.build())
+            .build()
     }
 
     private fun loadTrackMetadataAsync(file: File) {
@@ -462,20 +514,37 @@ object GlobalAudioPlayer {
     }
 
     fun setSleepTimerMinutes(minutes: Int?) {
-        val endMs = if (minutes != null && minutes > 0) {
-            System.currentTimeMillis() + minutes * 60_000L
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        if (minutes != null && minutes > 0) {
+            val delayMs = minutes * 60_000L
+            val endMs = System.currentTimeMillis() + delayMs
+            _state.update {
+                it.copy(
+                    sleepTimerEndMs = endMs,
+                    sleepAfterCurrentTrack = false,
+                )
+            }
+            sleepTimerJob = scope.launch {
+                delay(delayMs)
+                activePlayer()?.pause()
+                _state.update { it.copy(sleepTimerEndMs = null, isPlaying = false) }
+            }
         } else {
-            null
-        }
-        _state.update {
-            it.copy(
-                sleepTimerEndMs = endMs,
-                sleepAfterCurrentTrack = false,
-            )
+            _state.update {
+                it.copy(
+                    sleepTimerEndMs = null,
+                    sleepAfterCurrentTrack = false,
+                )
+            }
         }
     }
 
     fun setSleepAfterCurrentTrack(enabled: Boolean) {
+        if (enabled) {
+            sleepTimerJob?.cancel()
+            sleepTimerJob = null
+        }
         _state.update {
             it.copy(
                 sleepAfterCurrentTrack = enabled,
@@ -528,23 +597,44 @@ object GlobalAudioPlayer {
     fun stopAndClear() {
         loadTrackJob?.cancel()
         metaTrackJob?.cancel()
+        queueMetaJob?.cancel()
+        sleepTimerJob?.cancel()
+        loadTrackJob = null
+        metaTrackJob = null
+        queueMetaJob = null
+        sleepTimerJob = null
         pendingQueueRequest = null
+
         runCatching {
-            mediaController?.let {
-                it.stop()
-                it.clearMediaItems()
+            mediaController?.let { controller ->
+                controller.removeListener(playerListener)
+                controller.stop()
+                controller.clearMediaItems()
             }
-            fallbackPlayer?.let {
-                it.stop()
-                it.release()
+        }
+        mediaController = null
+        controllerFuture?.let { future ->
+            runCatching { MediaController.releaseFuture(future) }
+        }
+        controllerFuture = null
+
+        runCatching {
+            fallbackPlayer?.let { local ->
+                local.removeListener(playerListener)
+                local.stop()
+                local.release()
             }
         }
         fallbackPlayer = null
+
+        appContextRef?.let { ctx ->
+            runCatching { ctx.stopService(Intent(ctx, LilyAudioPlaybackService::class.java)) }
+        }
         _state.value = GlobalAudioState()
     }
 
     private fun normalizeQueue(target: File, rawQueue: List<File>): List<File> {
-        val valid = rawQueue.filter { it.isFile }.distinctBy { it.absolutePath }
+        val valid = rawQueue.distinctBy { it.absolutePath }
         return if (valid.any { it.absolutePath == target.absolutePath }) valid else listOf(target)
     }
 

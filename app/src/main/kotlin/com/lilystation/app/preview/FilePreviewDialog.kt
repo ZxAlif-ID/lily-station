@@ -18,8 +18,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,6 +71,8 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.ZoomOutMap
@@ -99,6 +103,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -132,8 +137,10 @@ import androidx.media3.common.Player
 import com.lilystation.app.engine.ArchiveEngine
 import com.lilystation.app.engine.ArchiveEntryInfo
 import com.lilystation.app.engine.ChecksumEngine
+import com.lilystation.app.engine.FavoritesStore
 import com.lilystation.app.util.AndroidFileIntents
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -166,32 +173,57 @@ private enum class PreviewKind {
 fun FilePreviewDialog(
     file: File,
     audioQueue: List<File> = emptyList(),
+    sessionFiles: List<File> = emptyList(),
+    initialSessionIndex: Int = 0,
     onDismiss: () -> Unit,
     onOpenExternal: ((File) -> Unit)? = null,
     onShare: ((File) -> Unit)? = null,
     onShowDetails: (File) -> Unit = {},
     onExtractRequest: (File) -> Unit = {},
+    onToggleFavorite: ((File) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val favorites by FavoritesStore.favorites.collectAsState()
     val openHandler: (File) -> Unit = { target ->
         if (onOpenExternal != null) onOpenExternal(target) else AndroidFileIntents.openFile(context, target)
     }
     val shareHandler: (File) -> Unit = { target ->
         if (onShare != null) onShare(target) else AndroidFileIntents.shareFiles(context, listOf(target))
     }
-    val kind = remember(file) { classifyPreviewKind(file) }
+
+    val effectiveSessionFiles = remember(sessionFiles, file.absolutePath) {
+        if (sessionFiles.isNotEmpty()) sessionFiles else listOf(file)
+    }
+    val isSessionPager = effectiveSessionFiles.size > 1
+    val safeInitialPage = initialSessionIndex.coerceIn(0, effectiveSessionFiles.lastIndex)
+    val sessionPagerState = rememberPagerState(initialPage = safeInitialPage) { effectiveSessionFiles.size }
+    val currentPageFile = effectiveSessionFiles.getOrNull(sessionPagerState.currentPage) ?: file
+
+    val kind = remember(currentPageFile.absolutePath) { classifyPreviewKind(currentPageFile) }
     val globalAudioState by GlobalAudioPlayer.state.collectAsState()
-    val activeFile = if (kind == PreviewKind.AUDIO) (globalAudioState.file ?: file) else file
-    val sizeLabel = remember(activeFile) { previewFormatBytes(activeFile.length()) }
-    val headerTitle = if (kind == PreviewKind.AUDIO && globalAudioState.title.isNotBlank()) {
+    val activeFile = if (!isSessionPager && kind == PreviewKind.AUDIO) {
+        globalAudioState.file ?: currentPageFile
+    } else {
+        currentPageFile
+    }
+    val activeFileSize by produceState(initialValue = 0L, activeFile.absolutePath) {
+        value = withContext(Dispatchers.IO) { activeFile.length().coerceAtLeast(0L) }
+    }
+    val sizeLabel = remember(activeFileSize) { previewFormatBytes(activeFileSize) }
+    val isCurrentFavorite = remember(favorites, activeFile.absolutePath) {
+        favorites.any { it.path == activeFile.absolutePath }
+    }
+    val headerTitle = if (kind == PreviewKind.AUDIO && globalAudioState.file?.absolutePath == activeFile.absolutePath && globalAudioState.title.isNotBlank()) {
         globalAudioState.title
     } else {
         activeFile.name.ifEmpty { activeFile.absolutePath }
     }
-    val headerSubtitle = if (kind == PreviewKind.AUDIO && globalAudioState.qualitySpec.isNotBlank()) {
-        "$sizeLabel · ${globalAudioState.qualitySpec}"
+    val pagePrefix = if (isSessionPager) "${sessionPagerState.currentPage + 1}/${effectiveSessionFiles.size} · " else ""
+    val headerSubtitle = if (kind == PreviewKind.AUDIO && globalAudioState.file?.absolutePath == activeFile.absolutePath && globalAudioState.qualitySpec.isNotBlank()) {
+        "$pagePrefix$sizeLabel · ${globalAudioState.qualitySpec}"
     } else {
-        "$sizeLabel · ${kindLabel(kind)}"
+        "$pagePrefix$sizeLabel · ${kindLabel(kind)}"
     }
 
     BackHandler(onBack = onDismiss)
@@ -230,6 +262,41 @@ fun FilePreviewDialog(
                         }
                     },
                     actions = {
+                        if (isSessionPager) {
+                            IconButton(
+                                onClick = {
+                                    val prev = (sessionPagerState.currentPage - 1).coerceAtLeast(0)
+                                    scope.launch { sessionPagerState.animateScrollToPage(prev) }
+                                },
+                                enabled = sessionPagerState.currentPage > 0,
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = "Previous favorite")
+                            }
+                            IconButton(
+                                onClick = {
+                                    val next = (sessionPagerState.currentPage + 1).coerceAtMost(effectiveSessionFiles.lastIndex)
+                                    scope.launch { sessionPagerState.animateScrollToPage(next) }
+                                },
+                                enabled = sessionPagerState.currentPage < effectiveSessionFiles.lastIndex,
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = "Next favorite")
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                if (onToggleFavorite != null) {
+                                    onToggleFavorite(activeFile)
+                                } else {
+                                    scope.launch { FavoritesStore.toggle(activeFile) }
+                                }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = if (isCurrentFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                contentDescription = if (isCurrentFavorite) "Remove from Favorites" else "Add to Favorites",
+                                tint = if (isCurrentFavorite) Color(0xFFFFB300) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         IconButton(onClick = { onShowDetails(activeFile) }) {
                             Icon(Icons.Rounded.Info, contentDescription = "Details")
                         }
@@ -248,26 +315,65 @@ fun FilePreviewDialog(
                     .fillMaxSize()
                     .padding(innerPadding),
             ) {
-                when (kind) {
-                    PreviewKind.IMAGE -> ImagePreviewPane(file = file, onOpenExternal = { openHandler(file) })
-                    PreviewKind.AUDIO -> AudioPreviewPane(
-                        file = file,
-                        queue = audioQueue,
-                        onMinimizeToMiniPlayer = onDismiss,
-                    )
-                    PreviewKind.PDF -> PdfPreviewPane(file = file, onOpenExternal = { openHandler(file) })
-                    PreviewKind.TEXT -> TextPreviewPane(file = file)
-                    PreviewKind.ARCHIVE -> ArchivePreviewPane(
-                        file = file,
-                        onExtractRequest = { onExtractRequest(file) },
-                    )
-                    PreviewKind.APK -> ApkPreviewPane(file = file)
-                    PreviewKind.VIDEO -> VideoPreviewPane(
-                        file = file,
-                        onShare = { shareHandler(file) },
-                        onPlayExternal = { openHandler(file) },
-                    )
-                    PreviewKind.BINARY -> FallbackPreviewPane(file = file, onOpenExternal = { openHandler(file) })
+                if (isSessionPager) {
+                    HorizontalPager(
+                        state = sessionPagerState,
+                        modifier = Modifier.fillMaxSize(),
+                        key = { idx -> effectiveSessionFiles[idx].absolutePath },
+                    ) { page ->
+                        val pageFile = effectiveSessionFiles[page]
+                        val pageKind = remember(pageFile.absolutePath) { classifyPreviewKind(pageFile) }
+                        val isActivePage = page == sessionPagerState.currentPage
+                        when (pageKind) {
+                            PreviewKind.IMAGE -> ImagePreviewPane(file = pageFile, onOpenExternal = { openHandler(pageFile) })
+                            PreviewKind.AUDIO -> AudioPreviewPane(
+                                file = pageFile,
+                                queue = audioQueue,
+                                isActivePage = isActivePage,
+                                enableCoverSwipe = false,
+                                onMinimizeToMiniPlayer = onDismiss,
+                            )
+                            PreviewKind.PDF -> PdfPreviewPane(file = pageFile, onOpenExternal = { openHandler(pageFile) })
+                            PreviewKind.TEXT -> TextPreviewPane(file = pageFile)
+                            PreviewKind.ARCHIVE -> ArchivePreviewPane(
+                                file = pageFile,
+                                onExtractRequest = { onExtractRequest(pageFile) },
+                            )
+                            PreviewKind.APK -> ApkPreviewPane(file = pageFile)
+                            PreviewKind.VIDEO -> VideoPreviewPane(
+                                file = pageFile,
+                                isActivePage = isActivePage,
+                                onShare = { shareHandler(pageFile) },
+                                onPlayExternal = { openHandler(pageFile) },
+                            )
+                            PreviewKind.BINARY -> FallbackPreviewPane(file = pageFile, onOpenExternal = { openHandler(pageFile) })
+                        }
+                    }
+                } else {
+                    when (kind) {
+                        PreviewKind.IMAGE -> ImagePreviewPane(file = file, onOpenExternal = { openHandler(file) })
+                        PreviewKind.AUDIO -> AudioPreviewPane(
+                            file = file,
+                            queue = audioQueue,
+                            isActivePage = true,
+                            enableCoverSwipe = true,
+                            onMinimizeToMiniPlayer = onDismiss,
+                        )
+                        PreviewKind.PDF -> PdfPreviewPane(file = file, onOpenExternal = { openHandler(file) })
+                        PreviewKind.TEXT -> TextPreviewPane(file = file)
+                        PreviewKind.ARCHIVE -> ArchivePreviewPane(
+                            file = file,
+                            onExtractRequest = { onExtractRequest(file) },
+                        )
+                        PreviewKind.APK -> ApkPreviewPane(file = file)
+                        PreviewKind.VIDEO -> VideoPreviewPane(
+                            file = file,
+                            isActivePage = true,
+                            onShare = { shareHandler(file) },
+                            onPlayExternal = { openHandler(file) },
+                        )
+                        PreviewKind.BINARY -> FallbackPreviewPane(file = file, onOpenExternal = { openHandler(file) })
+                    }
                 }
             }
         }
@@ -311,6 +417,9 @@ private fun ImagePreviewPane(file: File, onOpenExternal: () -> Unit) {
     var scale by remember(file) { mutableFloatStateOf(1f) }
     var offset by remember(file) { mutableStateOf(Offset.Zero) }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    val imageSizeBytes by produceState(initialValue = 0L, file.absolutePath) {
+        value = withContext(Dispatchers.IO) { file.length().coerceAtLeast(0L) }
+    }
 
     LaunchedEffect(file) {
         loading = true
@@ -359,21 +468,31 @@ private fun ImagePreviewPane(file: File, onOpenExternal: () -> Unit) {
                                 },
                             )
                         }
-                        .pointerInput(file) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                val newScale = (scale * zoom).coerceIn(1f, 6f)
-                                val maxX = ((boxSize.width * (newScale - 1f)) / 2f).coerceAtLeast(0f)
-                                val maxY = ((boxSize.height * (newScale - 1f)) / 2f).coerceAtLeast(0f)
-                                val nextOffset = if (newScale <= 1.01f) {
-                                    Offset.Zero
-                                } else {
-                                    Offset(
-                                        x = (offset.x + pan.x).coerceIn(-maxX, maxX),
-                                        y = (offset.y + pan.y).coerceIn(-maxY, maxY),
-                                    )
-                                }
-                                scale = newScale
-                                offset = nextOffset
+                        .pointerInput(file, scale > 1.02f) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val pointerCount = event.changes.count { it.pressed }
+                                    if (pointerCount >= 2 || scale > 1.02f) {
+                                        val zoomChange = event.calculateZoom()
+                                        val panChange = event.calculatePan()
+                                        val newScale = (scale * zoomChange).coerceIn(1f, 6f)
+                                        val maxX = ((boxSize.width * (newScale - 1f)) / 2f).coerceAtLeast(0f)
+                                        val maxY = ((boxSize.height * (newScale - 1f)) / 2f).coerceAtLeast(0f)
+                                        val nextOffset = if (newScale <= 1.01f) {
+                                            Offset.Zero
+                                        } else {
+                                            Offset(
+                                                x = (offset.x + panChange.x).coerceIn(-maxX, maxX),
+                                                y = (offset.y + panChange.y).coerceIn(-maxY, maxY),
+                                            )
+                                        }
+                                        scale = newScale
+                                        offset = nextOffset
+                                        event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                    }
+                                } while (event.changes.any { it.pressed })
                             }
                         },
                     contentAlignment = Alignment.Center,
@@ -409,7 +528,7 @@ private fun ImagePreviewPane(file: File, onOpenExternal: () -> Unit) {
                         val res = bounds?.let { "${it.first} × ${it.second} px" } ?: "${img.width} × ${img.height}"
                         Text(res, style = MaterialTheme.typography.labelMedium)
                         Text("·", style = MaterialTheme.typography.labelMedium)
-                        Text(previewFormatBytes(file.length()), style = MaterialTheme.typography.labelMedium)
+                        Text(previewFormatBytes(imageSizeBytes), style = MaterialTheme.typography.labelMedium)
                         Text("·", style = MaterialTheme.typography.labelMedium)
                         Text("${(scale * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
                         if (scale > 1.05f) {
@@ -439,6 +558,8 @@ private fun ImagePreviewPane(file: File, onOpenExternal: () -> Unit) {
 private fun AudioPreviewPane(
     file: File,
     queue: List<File> = emptyList(),
+    isActivePage: Boolean = true,
+    enableCoverSwipe: Boolean = true,
     onMinimizeToMiniPlayer: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -455,8 +576,10 @@ private fun AudioPreviewPane(
     var showQueueSheet by remember { mutableStateOf(false) }
     var showSleepMenu by remember { mutableStateOf(false) }
 
-    LaunchedEffect(file.absolutePath) {
-        GlobalAudioPlayer.attachOrPlay(context, file, queue)
+    LaunchedEffect(file.absolutePath, isActivePage) {
+        if (isActivePage) {
+            GlobalAudioPlayer.attachOrPlay(context, file, queue)
+        }
     }
 
     LaunchedEffect(activeFile.absolutePath, audioState.isPlaying, isActiveSession) {
@@ -529,6 +652,7 @@ private fun AudioPreviewPane(
             ) {
                 HorizontalPager(
                     state = pagerState,
+                    userScrollEnabled = enableCoverSwipe && effectiveQueue.size > 1,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(232.dp),
@@ -1129,23 +1253,38 @@ private fun PdfPreviewPane(file: File, onOpenExternal: () -> Unit) {
     var offset by remember(file, currentPage) { mutableStateOf(Offset.Zero) }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
 
-    DisposableEffect(file) {
-        var created: PdfHolder? = null
-        runCatching {
-            val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-            val renderer = PdfRenderer(pfd)
-            created = PdfHolder(pfd, renderer)
+    LaunchedEffect(file.absolutePath) {
+        holder = null
+        errorMsg = null
+        rendering = true
+        val openResult = withContext(Dispatchers.IO) {
+            runCatching {
+                val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                val renderer = PdfRenderer(pfd)
+                PdfHolder(pfd, renderer)
+            }
+        }
+        openResult.onSuccess { created ->
             holder = created
-            pageCount = renderer.pageCount
-            if (renderer.pageCount <= 0) errorMsg = "PDF has no pages"
-        }.onFailure {
-            errorMsg = it.message ?: "Unable to open PDF (encrypted or corrupt)"
+            pageCount = created.renderer.pageCount
+            if (created.renderer.pageCount <= 0) {
+                errorMsg = "PDF has no pages"
+                rendering = false
+            }
+        }.onFailure { err ->
+            errorMsg = err.message ?: "Unable to open PDF (encrypted or corrupt)"
             rendering = false
         }
+    }
 
+    DisposableEffect(holder) {
+        val activeHolder = holder
         onDispose {
-            holder = null
-            created?.close()
+            if (activeHolder != null) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    activeHolder.close()
+                }
+            }
         }
     }
 
@@ -1199,20 +1338,30 @@ private fun PdfPreviewPane(file: File, onOpenExternal: () -> Unit) {
                                 },
                             )
                         }
-                        .pointerInput(file, currentPage) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                val newScale = (scale * zoom).coerceIn(1f, 5f)
-                                val maxX = ((boxSize.width * (newScale - 1f)) / 2f).coerceAtLeast(0f)
-                                val maxY = ((boxSize.height * (newScale - 1f)) / 2f).coerceAtLeast(0f)
-                                scale = newScale
-                                offset = if (newScale <= 1.01f) {
-                                    Offset.Zero
-                                } else {
-                                    Offset(
-                                        x = (offset.x + pan.x).coerceIn(-maxX, maxX),
-                                        y = (offset.y + pan.y).coerceIn(-maxY, maxY),
-                                    )
-                                }
+                        .pointerInput(file, currentPage, scale > 1.02f) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val pointerCount = event.changes.count { it.pressed }
+                                    if (pointerCount >= 2 || scale > 1.02f) {
+                                        val zoomChange = event.calculateZoom()
+                                        val panChange = event.calculatePan()
+                                        val newScale = (scale * zoomChange).coerceIn(1f, 5f)
+                                        val maxX = ((boxSize.width * (newScale - 1f)) / 2f).coerceAtLeast(0f)
+                                        val maxY = ((boxSize.height * (newScale - 1f)) / 2f).coerceAtLeast(0f)
+                                        scale = newScale
+                                        offset = if (newScale <= 1.01f) {
+                                            Offset.Zero
+                                        } else {
+                                            Offset(
+                                                x = (offset.x + panChange.x).coerceIn(-maxX, maxX),
+                                                y = (offset.y + panChange.y).coerceIn(-maxY, maxY),
+                                            )
+                                        }
+                                        event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                    }
+                                } while (event.changes.any { it.pressed })
                             }
                         },
                     contentAlignment = Alignment.Center,
@@ -1653,7 +1802,10 @@ private fun ApkPreviewPane(file: File) {
                     )
                 }
 
-                ApkMetaLine("File Size", previewFormatBytes(file.length()))
+                val apkSizeBytes by produceState(initialValue = 0L, file.absolutePath) {
+                    value = withContext(Dispatchers.IO) { file.length().coerceAtLeast(0L) }
+                }
+                ApkMetaLine("File Size", previewFormatBytes(apkSizeBytes))
 
                 if (sha256 != null) {
                     Surface(
@@ -1709,6 +1861,7 @@ private fun ApkMetaLine(label: String, value: String) {
 @Composable
 private fun VideoPreviewPane(
     file: File,
+    isActivePage: Boolean = true,
     onShare: () -> Unit,
     onPlayExternal: () -> Unit,
 ) {
@@ -1717,7 +1870,7 @@ private fun VideoPreviewPane(
     InAppVideoPlayerPane(
         file = file,
         contentUri = resolvedUri,
-        isActivePage = true,
+        isActivePage = isActivePage,
         chromeVisible = chromeVisible,
         onSetChromeVisible = { chromeVisible = it },
         onScrubbingChanged = {},
@@ -1731,6 +1884,11 @@ private fun VideoPreviewPane(
 private fun FallbackPreviewPane(file: File, onOpenExternal: () -> Unit) {
     val category = remember(file) { previewCategoryOf(file) }
     val mime = remember(file) { AndroidFileIntents.getMimeType(file) }
+    val fileStats by produceState(initialValue = 0L to 0L, file.absolutePath) {
+        value = withContext(Dispatchers.IO) {
+            file.length().coerceAtLeast(0L) to file.lastModified()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -1771,13 +1929,13 @@ private fun FallbackPreviewPane(file: File, onOpenExternal: () -> Unit) {
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = "${previewFormatBytes(file.length())} · $mime",
+                    text = "${previewFormatBytes(fileStats.first)} · $mime",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = "Modified ${previewFormatDate(file.lastModified())}",
+                    text = "Modified ${previewFormatDate(fileStats.second)}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

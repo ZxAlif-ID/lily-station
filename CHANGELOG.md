@@ -2,6 +2,26 @@
 
 Semua perubahan penting pada proyek **Lily Station** dicatat di berkas ini.
 
+## [0.4.0-alpha.6] - 2026-12-07
+
+### Added
+- **Favorites Library (`FavoritesStore`, `FavoritesScreen`, `HomeScreen`):**
+  - Penyimpanan favorit atomik (`StateFlow<List<FavoriteItem>>`) dengan klasifikasi otomatis **Media** (gambar/video) vs **Non-Media** (audio/PDF/dokumen/arsip/APK/lainnya), selalu diurutkan **Terbaru -> Terlama** (`addedAtMs` desc, tie-break `lastModifiedMs` desc).
+  - Tombol Bintang (`★` / `☆`) tepat di sebelah kiri ikon Info pada `MediaGalleryViewer` dan `FilePreviewDialog`, serta opsi `"Add to Favorites"` / `"Remove from Favorites"` di menu `⋮` `FilesExplorerScreen`.
+  - Layar **Favorites** diakses langsung dari kartu menonjol di tab **Home** (tetap menjaga 5 tab navigasi utama) dengan 3 sesi terisolasi ketat (**`Media`** | **`Non-Media`** | **`All`**) dan isolasi *swipe/queue* per sesi tanpa bocor lintas kategori.
+- **Unified Diagnostics & Cross-Session Crash Recovery (`LilyDiagnostics`):**
+  - Menyatukan laporan crash dan dump diagnostik ke satu file tunggal yang selalu menimpa versi sebelumnya: `/sdcard/Lily/lily-station-latest.txt` (fallback `${filesDir}/logs/lily-station-latest.txt`).
+  - Mode rekam log langsung (**Start Log Capture** <-> **Stop & Save Log**) di menu `⋮` TopAppBar lengkap dengan indikator **`● REC`** di bilah atas.
+  - Pemulihan otomatis crash OS/native/ANR sesi sebelumnya pada Android 11+ (`ActivityManager.getHistoricalProcessExitReasons`) + `logcat -d -b crash -t 200` terdeduplikasi.
+
+### Fixed & Hardened
+- **Android 10 Legacy Storage & Predictive Back (`AndroidManifest.xml`, `LilyStationApp`):** Menambahkan `android:requestLegacyExternalStorage="true"`, izin `WRITE_EXTERNAL_STORAGE` (API 29), serta `android:enableOnBackInvokedCallback="true"`.
+- **Release Signing Guard (`app/build.gradle.kts`, `release.yml`):** Mewajibkan keystore rilis saat `REQUIRE_RELEASE_SIGNING=true` (diterapkan CI pada tag stabil tanpa `-`) dan membatasi fallback *preview-signed* hanya untuk tag pra-rilis (`-alpha`/`-beta`/`-rc`) dengan peringatan eksplisit.
+- **Keamanan & Isolasi URI (`VaultScreen`, `LilyStationApp`, `file_paths.xml`, `GalleryProEngine`):** Mengunci ulang Vault otomatis saat aplikasi masuk background (`ON_STOP`), mempersempit `<cache-path>` dan `<files-path>` di `file_paths.xml` ke subfolder eksplisit (`shared/`, `logs/`, `exports/`), serta menjaga `createCleanShareCopy` dan fallback ekspor memakai subfolder tersebut.
+- **Stabilitas Video `<= 360p` & Trash Atomik (`GalleryProEngine`, `TrashEngine`):** Memperbaiki crash `recycled bitmap` pada video `<= 360p` (`if (thumbBmp !== frame) frame.recycle()`), mengunci `manifest.tsv` dengan `Mutex` + penulisan atomik `.tmp`, dan memicu `MediaScannerConnection.scanFile` pada trash/restore/delete.
+- **Media3 Audio Pro (`GlobalAudioPlayer`, `LilyAudioPlaybackService`):** Mengisi `MediaMetadata` untuk seluruh track `1..N`, memperbaiki bug antrean `attachOrPlay`, memindahkan *sleep timer* ke coroutine scope player, dan membersihkan `MediaController.releaseFuture` + `stopService` di `stopAndClear()`.
+- **Performa Compose & Akurasi Scan (`LilyStationApp`, `FloatingPillNavBar`, `StorageScanner`, `MediaFilenameParser`, `FileDetailsSheet`, `FilePreviewDialog`):** Menjaga state tab via `rememberSaveableStateHolder()`, memindahkan `SnackbarHost` ke layer root `zIndex(20f)`, mengisolasi `scanProgressFlow`, memindahkan FUSE I/O sinkron (termasuk `PdfHolder.close()`) ke `Dispatchers.IO`, menyortir hasil `StorageScanner` sebelum pemangkasan batas, mengkompilasi ulang `Regex` di `MediaFilenameParser`, dan menganimasikan kapsul `FloatingPillNavBar` murni lewat `graphicsLayer`.
+
 ## [0.4.0-alpha.5] - 2026-11-30
 
 ### Added

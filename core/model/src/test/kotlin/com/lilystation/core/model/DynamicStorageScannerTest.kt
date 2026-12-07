@@ -166,6 +166,53 @@ class DynamicStorageScannerTest {
         }
     }
 
+    @Test
+    fun sortsBeforeTruncatingLimitsAcrossCategories() {
+        val root = tempFolder.root
+        createFileWithTime(root, "A_Older/old_photo.jpg", 100, mtimeMs = 1_000L)
+        createFileWithTime(root, "A_Older/mid_photo.jpg", 100, mtimeMs = 2_000L)
+        createFileWithTime(root, "Z_Newer/newest_photo.jpg", 100, mtimeMs = 9_000L)
+        createFileWithTime(root, "Z_Newer/second_newest.jpg", 100, mtimeMs = 8_000L)
+
+        createFileWithTime(root, "Archives/small.zip", 128, mtimeMs = 1_000L)
+        createFileWithTime(root, "Archives/tiny.7z", 64, mtimeMs = 2_000L)
+        createFileWithTime(root, "Archives/huge.tar.zst", 8192, mtimeMs = 3_000L)
+        createFileWithTime(root, "Archives/big.tar.xz", 4096, mtimeMs = 4_000L)
+
+        val result = StorageScanner.scan(
+            root = root,
+            config = ScanRulesConfig(maxIndexedItems = 2),
+            maxMediaPreviewItems = 2,
+        )
+
+        assertEquals(
+            listOf("newest_photo.jpg", "second_newest.jpg"),
+            result.mediaFiles.map { it.fileName },
+        )
+        assertEquals(
+            listOf("huge.tar.zst", "big.tar.xz"),
+            result.archiveFiles.map { it.fileName },
+        )
+    }
+
+    @Test
+    fun parsesDateOnlyPrefixWithPrecompiledRegex() {
+        val parsed = MediaFilenameParser.parse("/storage/emulated/0/DCIM/Camera/2026_08_17_123456.jpg")
+        assertEquals(null, parsed.creator)
+        assertEquals("2026-08-17", parsed.capturedDate)
+
+        val imgPrefix = MediaFilenameParser.parse("/storage/emulated/0/DCIM/Camera/IMG_20260817_123456.jpg")
+        assertEquals(null, imgPrefix.creator)
+        assertEquals("2026-08-17", imgPrefix.capturedDate)
+    }
+
+    private fun createFileWithTime(root: File, relPath: String, sizeBytes: Int, mtimeMs: Long) {
+        val file = File(root, relPath)
+        file.parentFile?.mkdirs()
+        file.writeBytes(ByteArray(sizeBytes) { 1 })
+        file.setLastModified(mtimeMs)
+    }
+
     private fun createFile(root: File, relPath: String, sizeBytes: Int) {
         val file = File(root, relPath)
         file.parentFile?.mkdirs()

@@ -217,8 +217,8 @@ fun VaultScreen(
                             Text(
                                 text = when {
                                     !canUseBiometric -> "Set up fingerprint or device PIN in system settings"
-                                    biometricLockEnabled && isVaultUnlocked -> "Unlocked for this session"
-                                    biometricLockEnabled -> "Protected with device biometrics / PIN"
+                                    biometricLockEnabled && isVaultUnlocked -> "Unlocked for this session • auto-locks on background"
+                                    biometricLockEnabled -> "Protected with device biometrics / PIN (auto-locks on background)"
                                     else -> "Optional lock for private vault & credentials"
                                 },
                                 style = MaterialTheme.typography.labelSmall,

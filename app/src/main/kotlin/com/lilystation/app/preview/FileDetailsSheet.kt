@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -77,6 +78,14 @@ import kotlin.coroutines.coroutineContext
 
 private const val AUTO_CHECKSUM_LIMIT_BYTES = 128L * 1024L * 1024L
 
+private data class FileMetaSnapshot(
+    val isDir: Boolean = false,
+    val lengthBytes: Long = 0L,
+    val lastModifiedMs: Long = 0L,
+    val canRead: Boolean = false,
+    val canWrite: Boolean = false,
+)
+
 private sealed interface HashState {
     data object Idle : HashState
     data object Running : HashState
@@ -100,19 +109,29 @@ fun FileDetailsSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    val isDir = file.isDirectory
+    val meta by produceState(initialValue = FileMetaSnapshot(), file.absolutePath) {
+        value = withContext(Dispatchers.IO) {
+            FileMetaSnapshot(
+                isDir = file.isDirectory,
+                lengthBytes = file.length().coerceAtLeast(0L),
+                lastModifiedMs = file.lastModified(),
+                canRead = file.canRead(),
+                canWrite = file.canWrite(),
+            )
+        }
+    }
+    val isDir = meta.isDir
     val category = remember(file) { previewCategoryOf(file) }
 
     var folderBytes by remember(file) { mutableStateOf<Long?>(null) }
     var folderItems by remember(file) { mutableStateOf<Int?>(null) }
-    var hashState by remember(file) {
-        mutableStateOf<HashState>(
-            if (!isDir && file.length() > AUTO_CHECKSUM_LIMIT_BYTES) HashState.Idle else HashState.Running,
-        )
+    var hashState by remember(file.absolutePath) {
+        mutableStateOf<HashState>(HashState.Idle)
     }
 
-    LaunchedEffect(file) {
-        if (isDir) {
+    LaunchedEffect(file.absolutePath) {
+        val dirCheck = withContext(Dispatchers.IO) { file.isDirectory }
+        if (dirCheck) {
             withContext(Dispatchers.IO) {
                 var bytes = 0L
                 var items = 0
@@ -149,8 +168,11 @@ fun FileDetailsSheet(
         }
     }
 
-    LaunchedEffect(file) {
-        if (!isDir && file.isFile && file.length() <= AUTO_CHECKSUM_LIMIT_BYTES) computeHashes()
+    LaunchedEffect(file.absolutePath) {
+        val shouldAutoHash = withContext(Dispatchers.IO) {
+            file.isFile && file.length() <= AUTO_CHECKSUM_LIMIT_BYTES
+        }
+        if (shouldAutoHash) computeHashes()
     }
 
     val dismissThen: (() -> Unit) -> Unit = { action ->
@@ -233,7 +255,7 @@ fun FileDetailsSheet(
                     }
                 }
             } else {
-                val len = file.length()
+                val len = meta.lengthBytes
                 DetailRow("Size") {
                     Text(
                         "${previewFormatBytes(len)} (${"%,d".format(Locale.US, len)} bytes)",
@@ -243,11 +265,11 @@ fun FileDetailsSheet(
             }
 
             DetailRow("Modified") {
-                Text(previewFormatDate(file.lastModified()), style = MaterialTheme.typography.bodyMedium)
+                Text(previewFormatDate(meta.lastModifiedMs), style = MaterialTheme.typography.bodyMedium)
             }
             DetailRow("Permissions") {
-                val r = if (file.canRead()) "R" else "-"
-                val w = if (file.canWrite()) "W" else "-"
+                val r = if (meta.canRead) "R" else "-"
+                val w = if (meta.canWrite) "W" else "-"
                 Text("$r / $w", style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
             }
 

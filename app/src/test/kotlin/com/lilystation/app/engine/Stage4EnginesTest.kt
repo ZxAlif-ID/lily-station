@@ -1,5 +1,6 @@
 package com.lilystation.app.engine
 
+import com.lilystation.app.preview.GalleryProEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -96,5 +97,38 @@ class Stage4EnginesTest {
 
         assertEquals(0, SimilarPhotoEngine.hammingDistance(hashA, hashB))
         assertTrue(SimilarPhotoEngine.hammingDistance(hashA, hashC) >= 32)
+    }
+
+    @Test
+    fun trashEngineWritesManifestAtomicallyAndResolvesRestoreCollision() {
+        val trashDir = tempFolder.newFolder(".lily_trash_atomic")
+        val workDir = tempFolder.newFolder("work_atomic")
+        val target = File(workDir, "clip.mp4").apply { writeText("original") }
+
+        TrashEngine.moveToTrash(listOf(target), trashDir = trashDir, nowMs = 50_000L).getOrThrow()
+        assertFalse(File(trashDir, "manifest.tsv.tmp").exists())
+        assertTrue(File(trashDir, "manifest.tsv").isFile)
+
+        // Create a conflicting file at the original location before restoring
+        val blocker = File(workDir, "clip.mp4").apply { writeText("replacement") }
+        val entries = TrashEngine.listTrash(trashDir)
+        assertEquals(1, entries.size)
+        val restoredCount = TrashEngine.restore(entries, trashDir = trashDir).getOrThrow()
+        assertEquals(1, restoredCount)
+        assertEquals("replacement", blocker.readText())
+        val restoredCopy = File(workDir, "clip_restored_1.mp4")
+        assertTrue(restoredCopy.isFile)
+        assertEquals("original", restoredCopy.readText())
+    }
+
+    @Test
+    fun galleryProEngineGuardsSmallVideoFrameBitmapRecycling() {
+        assertEquals(320 to 240, GalleryProEngine.computeVideoPreviewSize(320, 240))
+        assertEquals(360 to 202, GalleryProEngine.computeVideoPreviewSize(1920, 1080))
+
+        val sameBitmapRef = Any()
+        val scaledBitmapRef = Any()
+        assertFalse(GalleryProEngine.shouldRecycleSourceBitmap(sameBitmapRef, sameBitmapRef))
+        assertTrue(GalleryProEngine.shouldRecycleSourceBitmap(sameBitmapRef, scaledBitmapRef))
     }
 }

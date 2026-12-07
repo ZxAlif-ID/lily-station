@@ -12,6 +12,8 @@ val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
     !releaseKeystorePassword.isNullOrBlank() &&
     !releaseKeyAlias.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank()
+val requireReleaseSigning = System.getenv("REQUIRE_RELEASE_SIGNING")
+    ?.equals("true", ignoreCase = true) == true
 
 android {
     namespace = "com.lilystation.app"
@@ -21,8 +23,8 @@ android {
         applicationId = "com.lilystation.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.4.0-alpha.5"
+        versionCode = 12
+        versionName = "0.4.0-alpha.6"
         resourceConfigurations += listOf("en", "in")
     }
 
@@ -42,9 +44,17 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             isDebuggable = false
+            if (requireReleaseSigning && !hasReleaseSigning) {
+                throw org.gradle.api.GradleException(
+                    "REQUIRE_RELEASE_SIGNING=true but release keystore environment variables are missing.",
+                )
+            }
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
             } else {
+                logger.warn(
+                    "WARNING: Building release APK with debug/preview signing key because release keystore is not configured.",
+                )
                 signingConfigs.getByName("debug")
             }
             proguardFiles(

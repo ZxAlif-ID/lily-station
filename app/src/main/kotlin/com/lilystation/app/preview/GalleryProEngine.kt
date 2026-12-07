@@ -203,7 +203,7 @@ object GalleryProEngine {
         withContext(Dispatchers.IO) {
             runCatching {
                 require(source.isFile) { "Source image not found" }
-                val cleanDir = File(context.cacheDir, "clean_share").apply { mkdirs() }
+                val cleanDir = File(context.cacheDir, "shared/clean_share").apply { mkdirs() }
                 cleanDir.listFiles()
                     ?.sortedByDescending { it.lastModified() }
                     ?.drop(10)
@@ -216,9 +216,13 @@ object GalleryProEngine {
                 val isPng = source.extension.equals("png", ignoreCase = true)
                 val outExt = if (isPng) "png" else "jpg"
                 val outFile = File(cleanDir, "${source.nameWithoutExtension}_clean.$outExt")
-                FileOutputStream(outFile).use { fos ->
-                    val format = if (isPng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
-                    decoded.compress(format, 95, fos)
+                try {
+                    FileOutputStream(outFile).use { fos ->
+                        val format = if (isPng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+                        decoded.compress(format, 95, fos)
+                    }
+                } finally {
+                    decoded.recycle()
                 }
                 outFile
             }
@@ -245,7 +249,8 @@ object GalleryProEngine {
                     runCatching { retriever.release() }
                 } ?: error("Could not extract video frame")
 
-                val targetDir = videoFile.parentFile?.takeIf { it.isDirectory && it.canWrite() } ?: context.filesDir
+                val targetDir = videoFile.parentFile?.takeIf { it.isDirectory && it.canWrite() }
+                    ?: File(context.filesDir, "exports").apply { mkdirs() }
                 val baseName = "${videoFile.nameWithoutExtension}_frame_${positionMs / 1000L}s"
                 var outFile = File(targetDir, "$baseName.png")
                 var idx = 1
@@ -254,18 +259,19 @@ object GalleryProEngine {
                     idx++
                 }
 
-                val longest = maxOf(frame.width, frame.height).coerceAtLeast(1)
-                val previewScale = (360f / longest.toFloat()).coerceAtMost(1f)
-                val previewW = (frame.width * previewScale).toInt().coerceAtLeast(1)
-                val previewH = (frame.height * previewScale).toInt().coerceAtLeast(1)
+                val (previewW, previewH) = computeVideoPreviewSize(frame.width, frame.height)
                 val thumbBmp = Bitmap.createScaledBitmap(frame, previewW, previewH, true)
 
+                var savedOk = false
                 try {
                     FileOutputStream(outFile).use { fos ->
                         frame.compress(Bitmap.CompressFormat.PNG, 100, fos)
                     }
+                    savedOk = true
                 } finally {
-                    frame.recycle()
+                    if (shouldRecycleSourceBitmap(frame, thumbBmp) || !savedOk) {
+                        frame.recycle()
+                    }
                 }
                 MediaScannerConnection.scanFile(
                     context.applicationContext,
@@ -296,7 +302,8 @@ object GalleryProEngine {
             val endUs = (endMs.coerceAtLeast(startMs + 500L)) * 1000L
 
             val rotation = readVideoRotation(source)
-            val targetDir = source.parentFile?.takeIf { it.isDirectory && it.canWrite() } ?: context.filesDir
+            val targetDir = source.parentFile?.takeIf { it.isDirectory && it.canWrite() }
+                ?: File(context.filesDir, "exports").apply { mkdirs() }
             val suffix = buildString {
                 if (muteAudio) append("_muted") else append("_trim")
             }
@@ -435,6 +442,22 @@ object GalleryProEngine {
         }
         animated
     }.getOrDefault(false)
+
+    internal fun computeVideoPreviewSize(
+        width: Int,
+        height: Int,
+        maxLongestPx: Int = 360,
+    ): Pair<Int, Int> {
+        val safeW = width.coerceAtLeast(1)
+        val safeH = height.coerceAtLeast(1)
+        val longest = maxOf(safeW, safeH)
+        val scale = (maxLongestPx.toFloat() / longest.toFloat()).coerceAtMost(1f)
+        val outW = (safeW * scale).toInt().coerceAtLeast(1)
+        val outH = (safeH * scale).toInt().coerceAtLeast(1)
+        return outW to outH
+    }
+
+    internal fun shouldRecycleSourceBitmap(source: Any, preview: Any): Boolean = preview !== source
 
     private fun readVideoRotation(file: File): Int {
         val retriever = MediaMetadataRetriever()

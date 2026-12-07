@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PermMedia
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -54,6 +55,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lilystation.app.R
+import com.lilystation.app.engine.FavoritesStore
 import com.lilystation.app.preview.ThumbnailCache
 import com.lilystation.core.designsystem.component.EmptyStateCard
 import com.lilystation.core.designsystem.component.FileListRow
@@ -81,6 +84,7 @@ import com.lilystation.core.model.DiscoveredFile
 import com.lilystation.core.model.FileCategory
 import com.lilystation.core.model.StorageScanResult
 import com.lilystation.core.model.StorageTier
+import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -88,13 +92,13 @@ import java.io.File
 fun HomeScreen(
     hasStorageAccess: Boolean,
     isScanning: Boolean,
-    scanProgressCount: Int,
-    scanFolderLabel: String,
+    scanProgressFlow: StateFlow<ScanProgressSnapshot>,
     scanResult: StorageScanResult?,
     deviceStats: DeviceStorageStats,
     showHomeBanner: Boolean = true,
     customBannerPath: String? = null,
     onOpenAppearance: () -> Unit = {},
+    onOpenFavorites: () -> Unit = {},
     onRequestPermission: () -> Unit,
     onNavigateFiles: (String?) -> Unit,
     onNavigateMedia: (FileCategory?) -> Unit,
@@ -150,13 +154,6 @@ fun HomeScreen(
         else -> "Ready"
     }
 
-    val scanProgressText = if (isScanning) {
-        val folderSuffix = if (scanFolderLabel.isNotBlank()) " • $scanFolderLabel" else ""
-        "Scanning $scanProgressCount files$folderSuffix"
-    } else {
-        null
-    }
-
     val junkFiles = scanResult?.junkFiles.orEmpty()
     val junkBytes = remember(junkFiles) { junkFiles.sumOf { it.sizeBytes } }
     val largeFiles = scanResult?.largeFiles.orEmpty()
@@ -186,8 +183,8 @@ fun HomeScreen(
             }
         }
 
-        item {
-            StorageOverviewCard(
+        item(key = "storageOverview") {
+            HomeScanOverviewCard(
                 mediaRatio = mediaRatio,
                 archiveRatio = archiveRatio,
                 vaultRatio = vaultRatio,
@@ -196,8 +193,12 @@ fun HomeScreen(
                 vaultLabel = formatBytes(vaultBytes),
                 deviceStorageLabel = deviceStorageLabel,
                 isScanning = isScanning,
-                scanProgressText = scanProgressText,
+                scanProgressFlow = scanProgressFlow,
             )
+        }
+
+        item(key = "favoritesEntryCard") {
+            HomeFavoritesEntryCard(onOpenFavorites = onOpenFavorites)
         }
 
         // Compact 2x2 Pillar Grid
@@ -537,6 +538,114 @@ fun HomeScreen(
                 onNavigateFiles(null)
             },
         )
+    }
+}
+
+@Composable
+private fun HomeScanOverviewCard(
+    mediaRatio: Float,
+    archiveRatio: Float,
+    vaultRatio: Float,
+    mediaLabel: String,
+    archiveLabel: String,
+    vaultLabel: String,
+    deviceStorageLabel: String,
+    isScanning: Boolean,
+    scanProgressFlow: StateFlow<ScanProgressSnapshot>,
+) {
+    val scanProgress by scanProgressFlow.collectAsState()
+    val scanProgressText = if (isScanning) {
+        val folderSuffix = if (scanProgress.folderLabel.isNotBlank()) " • ${scanProgress.folderLabel}" else ""
+        "Scanning ${scanProgress.count} files$folderSuffix"
+    } else {
+        null
+    }
+    StorageOverviewCard(
+        mediaRatio = mediaRatio,
+        archiveRatio = archiveRatio,
+        vaultRatio = vaultRatio,
+        mediaLabel = mediaLabel,
+        archiveLabel = archiveLabel,
+        vaultLabel = vaultLabel,
+        deviceStorageLabel = deviceStorageLabel,
+        isScanning = isScanning,
+        scanProgressText = scanProgressText,
+    )
+}
+
+@Composable
+private fun HomeFavoritesEntryCard(
+    onOpenFavorites: () -> Unit,
+) {
+    val favorites by FavoritesStore.favorites.collectAsState()
+    val mediaCount = remember(favorites) { favorites.count { it.isMedia } }
+    val nonMediaCount = favorites.size - mediaCount
+    val subtitle = if (favorites.isEmpty()) {
+        "Star photos, videos, audio, PDFs, or docs for instant access"
+    } else {
+        "$mediaCount media • $nonMediaCount non-media • Newest first"
+    }
+
+    Surface(
+        onClick = onOpenFavorites,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Star,
+                    contentDescription = "Favorites",
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Favorites",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                shape = CircleShape,
+            ) {
+                Text(
+                    text = "${favorites.size}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = "Open Favorites",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 

@@ -598,7 +598,7 @@ fun MediaScreen(
 
         // Multi-select action bar (Copy / Move -> Files clipboard, Batch Rename, Compress, Share, Delete/Trash)
         val selectedFiles = remember(filteredMedia, selectedPaths) {
-            filteredMedia.filter { it.path in selectedPaths }.map { File(it.path) }.filter { it.exists() }
+            filteredMedia.filter { it.path in selectedPaths }.map { File(it.path) }
         }
         androidx.compose.animation.AnimatedVisibility(
             visible = selectionMode,
@@ -637,7 +637,6 @@ fun MediaScreen(
                 },
                 onDelete = {
                     if (selectedFiles.isNotEmpty()) {
-                        selectedPaths = emptySet()
                         onDeleteFiles(selectedFiles)
                     }
                 },

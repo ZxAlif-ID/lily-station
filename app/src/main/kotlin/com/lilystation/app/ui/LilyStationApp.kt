@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -88,6 +89,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,6 +108,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lilystation.app.engine.ArchiveEngine
+import com.lilystation.app.engine.FavoriteSession
+import com.lilystation.app.engine.FavoritesStore
 import com.lilystation.app.engine.FileOpsEngine
 import com.lilystation.app.engine.MediaItemRecord
 import com.lilystation.app.engine.MediaStoreRepository
@@ -150,7 +154,7 @@ private enum class LilyTab(val label: String, val icon: ImageVector) {
     VAULT("Vault", Icons.Rounded.Lock),
 }
 
-private data class ScanProgressSnapshot(
+data class ScanProgressSnapshot(
     val count: Int = 0,
     val folderLabel: String = "",
 )
@@ -193,7 +197,7 @@ fun LilyStationApp(
 
     // Thread-safe progress channel updated from Dispatchers.IO inside StorageScanner.scan
     val scanProgressFlow = remember { MutableStateFlow(ScanProgressSnapshot()) }
-    val scanProgress by scanProgressFlow.collectAsState()
+    val saveableStateHolder = rememberSaveableStateHolder()
 
     var scanResult by remember { mutableStateOf<StorageScanResult?>(null) }
     var mediaStoreItems by remember { mutableStateOf<List<MediaItemRecord>>(emptyList()) }
@@ -213,12 +217,15 @@ fun LilyStationApp(
     var overflowMenuExpanded by remember { mutableStateOf(false) }
     var fabMenuExpanded by remember { mutableStateOf(false) }
     var showAppearanceScreen by remember { mutableStateOf(false) }
+    var showFavoritesScreen by remember { mutableStateOf(false) }
     var showAboutSheet by remember { mutableStateOf(false) }
 
     // Shared dialogs & sheets
     var galleryState by remember { mutableStateOf<Pair<List<GalleryMediaItem>, Int>?>(null) }
     var previewFile by remember { mutableStateOf<File?>(null) }
     var previewAudioQueue by remember { mutableStateOf<List<File>>(emptyList()) }
+    var previewSessionFiles by remember { mutableStateOf<List<File>>(emptyList()) }
+    var previewSessionInitialIndex by remember { mutableIntStateOf(0) }
     var detailsFile by remember { mutableStateOf<File?>(null) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var renameTargetFile by remember { mutableStateOf<File?>(null) }
@@ -229,16 +236,21 @@ fun LilyStationApp(
     var videoTrimRequest by remember { mutableStateOf<VideoTrimRequest?>(null) }
     var showTrashSheet by remember { mutableStateOf(false) }
     var showApkExtractorSheet by remember { mutableStateOf(false) }
-    var pinnedFolders by remember(context) { mutableStateOf(PinnedFoldersStore.list(context)) }
+    var pinnedFolders by remember { mutableStateOf<List<String>>(emptyList()) }
     var trashEntries by remember { mutableStateOf<List<TrashEntry>>(emptyList()) }
     val globalAudioState by GlobalAudioPlayer.state.collectAsState()
 
     val trashTotalBytes = remember(trashEntries) { trashEntries.sumOf { it.sizeBytes } }
 
+    LaunchedEffect(context) {
+        pinnedFolders = withContext(Dispatchers.IO) { PinnedFoldersStore.list(context) }
+        FavoritesStore.init(context)
+    }
+
     LaunchedEffect(hasStorageAccess, fsRevision) {
         if (hasStorageAccess) {
             trashEntries = withContext(Dispatchers.IO) {
-                TrashEngine.purgeExpired(maxAgeDays = 30)
+                TrashEngine.purgeExpired(maxAgeDays = 30, context = context)
                 TrashEngine.listTrash()
             }
         }
@@ -278,6 +290,8 @@ fun LilyStationApp(
         val normalized = queue.ifEmpty { listOf(target) }
         val startIdx = normalized.indexOfFirst { it.absolutePath == target.absolutePath }.coerceAtLeast(0)
         GlobalAudioPlayer.playQueue(context, normalized, startIdx)
+        previewSessionFiles = emptyList()
+        previewSessionInitialIndex = 0
         previewAudioQueue = normalized
         previewFile = target
     }
@@ -317,13 +331,19 @@ fun LilyStationApp(
                 ) to 0
             }
         } else if (ext in audioExtensions) {
-            val siblings = target.parentFile
-                ?.listFiles()
-                ?.filter { it.isFile && it.extension.lowercase(Locale.ROOT) in audioExtensions }
-                ?.sortedBy { it.name.lowercase(Locale.ROOT) }
-                ?: listOf(target)
-            openAudioWithQueue(target, siblings)
+            scope.launch {
+                val siblings = withContext(Dispatchers.IO) {
+                    target.parentFile
+                        ?.listFiles()
+                        ?.filter { it.isFile && it.extension.lowercase(Locale.ROOT) in audioExtensions }
+                        ?.sortedBy { it.name.lowercase(Locale.ROOT) }
+                        ?: listOf(target)
+                }
+                openAudioWithQueue(target, siblings)
+            }
         } else {
+            previewSessionFiles = emptyList()
+            previewSessionInitialIndex = 0
             previewAudioQueue = emptyList()
             previewFile = target
         }
@@ -348,9 +368,9 @@ fun LilyStationApp(
     }
 
     val legacyPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        hasStorageAccess = granted || checkStorageAccess(context)
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        hasStorageAccess = results.values.any { it } && checkStorageAccess(context)
         if (hasStorageAccess) {
             scanTrigger++
             fsRevision++
@@ -382,7 +402,12 @@ fun LilyStationApp(
             }
         } else {
             runCatching {
-                legacyPermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+                legacyPermissionLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.READ_EXTERNAL_STORAGE,
+                        Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                    ),
+                )
             }.onFailure {
                 showMessage("Unable to open permission dialog: ${it.message ?: "error"}")
             }
@@ -401,6 +426,8 @@ fun LilyStationApp(
                 } else if (grantedNow != hasStorageAccess) {
                     hasStorageAccess = grantedNow
                 }
+            } else if (event == Lifecycle.Event.ON_STOP && isVaultUnlocked) {
+                isVaultUnlocked = false
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -455,13 +482,12 @@ fun LilyStationApp(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             text = when (activeTab) {
@@ -483,7 +509,7 @@ fun LilyStationApp(
                                     val count = scanResult?.totalScannedFiles ?: 0
                                     showMessage(
                                         if (isScanning) {
-                                            "Scanning storage (${scanProgress.count} files)..."
+                                            "Scanning storage (${scanProgressFlow.value.count} files)..."
                                         } else {
                                             "Storage ready • $count files indexed"
                                         },
@@ -538,6 +564,15 @@ fun LilyStationApp(
                                 )
                             }
                         }
+                        TopBarCapturingRecBadge(
+                            onStopAndSave = {
+                                scope.launch {
+                                    LilyDiagnostics.stopAndSaveCapture(context)
+                                        .onSuccess { logFile -> showMessage("Log saved: ${logFile.absolutePath}") }
+                                        .onFailure { err -> showMessage("Log save failed: ${err.message}") }
+                                }
+                            },
+                        )
                     }
                 },
                 actions = {
@@ -605,19 +640,27 @@ fun LilyStationApp(
                                     showMessage("Thumbnail cache cleared")
                                 },
                             )
+                            val isCapturingLog by LilyDiagnostics.isCapturing.collectAsState()
                             DropdownMenuItem(
-                                text = { Text("Dump Diagnostic Log (/sdcard/Lily/)") },
+                                text = {
+                                    Text(if (isCapturingLog) "Stop & Save Log" else "Start Log Capture")
+                                },
                                 leadingIcon = { Icon(Icons.Rounded.BugReport, contentDescription = null) },
                                 onClick = {
                                     overflowMenuExpanded = false
-                                    scope.launch {
-                                        LilyDiagnostics.dumpDiagnosticLog(context)
-                                            .onSuccess { logFile ->
-                                                showMessage("Log saved: ${logFile.absolutePath}")
-                                            }
-                                            .onFailure { err ->
-                                                showMessage("Log dump failed: ${err.message}")
-                                            }
+                                    if (!isCapturingLog) {
+                                        LilyDiagnostics.startCapture(context)
+                                        showMessage("Log capture started (● REC)")
+                                    } else {
+                                        scope.launch {
+                                            LilyDiagnostics.stopAndSaveCapture(context)
+                                                .onSuccess { logFile ->
+                                                    showMessage("Log saved: ${logFile.absolutePath}")
+                                                }
+                                                .onFailure { err ->
+                                                    showMessage("Log dump failed: ${err.message}")
+                                                }
+                                        }
                                     }
                                 },
                             )
@@ -671,18 +714,22 @@ fun LilyStationApp(
                             leadingIcon = { Icon(Icons.Rounded.FolderZip, contentDescription = null) },
                             onClick = {
                                 fabMenuExpanded = false
-                                val targets = if (explorerSelectedPaths.isNotEmpty()) {
-                                    explorerSelectedPaths.map { File(it) }.filter { it.exists() }
-                                } else {
-                                    listOf(explorerDir)
-                                }
-                                if (targets.isNotEmpty()) {
-                                    val dest = if (targets.size == 1 && targets.first() == explorerDir) {
-                                        explorerDir.parentFile ?: storageRoot
-                                    } else {
-                                        explorerDir
+                                scope.launch {
+                                    val targets = withContext(Dispatchers.IO) {
+                                        if (explorerSelectedPaths.isNotEmpty()) {
+                                            explorerSelectedPaths.map { File(it) }.filter { it.exists() }
+                                        } else {
+                                            listOf(explorerDir)
+                                        }
                                     }
-                                    compressRequest = CompressRequest(targets, dest)
+                                    if (targets.isNotEmpty()) {
+                                        val dest = if (targets.size == 1 && targets.first() == explorerDir) {
+                                            explorerDir.parentFile ?: storageRoot
+                                        } else {
+                                            explorerDir
+                                        }
+                                        compressRequest = CompressRequest(targets, dest)
+                                    }
                                 }
                             },
                         )
@@ -713,6 +760,8 @@ fun LilyStationApp(
                             onSkipPrevious = { GlobalAudioPlayer.skipToPrevious() },
                             onOpenFull = {
                                 globalAudioState.file?.let { currentTrack ->
+                                    previewSessionFiles = emptyList()
+                                    previewSessionInitialIndex = 0
                                     previewAudioQueue = globalAudioState.queue
                                     previewFile = currentTrack
                                 }
@@ -751,31 +800,37 @@ fun LilyStationApp(
             },
             label = "tabTransition",
         ) { tab ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surface),
-            ) {
-                when (tab) {
-                    LilyTab.HOME -> HomeScreen(
-                        hasStorageAccess = hasStorageAccess,
-                        isScanning = isScanning,
-                        scanProgressCount = scanProgress.count,
-                        scanFolderLabel = scanProgress.folderLabel,
-                        scanResult = scanResult,
-                        deviceStats = deviceStats,
-                        showHomeBanner = personalization.showHomeBanner,
-                        customBannerPath = personalization.customBannerPath,
-                        onOpenAppearance = { showAppearanceScreen = true },
-                        onRequestPermission = requestStoragePermission,
-                        onNavigateFiles = { folderPath ->
-                            val target = folderPath?.let { File(it) }
-                            if (target != null && target.exists() && target.isDirectory) {
-                                explorerDir = target
-                            }
-                            explorerSelectedPaths = emptySet()
-                            activeTab = LilyTab.FILES
-                        },
+            saveableStateHolder.SaveableStateProvider(tab) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surface),
+                ) {
+                    when (tab) {
+                        LilyTab.HOME -> HomeScreen(
+                            hasStorageAccess = hasStorageAccess,
+                            isScanning = isScanning,
+                            scanProgressFlow = scanProgressFlow,
+                            scanResult = scanResult,
+                            deviceStats = deviceStats,
+                            showHomeBanner = personalization.showHomeBanner,
+                            customBannerPath = personalization.customBannerPath,
+                            onOpenAppearance = { showAppearanceScreen = true },
+                            onOpenFavorites = { showFavoritesScreen = true },
+                            onRequestPermission = requestStoragePermission,
+                            onNavigateFiles = { folderPath ->
+                                scope.launch {
+                                    val target = folderPath?.let { File(it) }
+                                    val valid = target != null && withContext(Dispatchers.IO) {
+                                        target.exists() && target.isDirectory
+                                    }
+                                    if (valid && target != null) {
+                                        explorerDir = target
+                                    }
+                                    explorerSelectedPaths = emptySet()
+                                    activeTab = LilyTab.FILES
+                                }
+                            },
                         onNavigateMedia = { category ->
                             mediaSelectedCategory = category
                             activeTab = LilyTab.MEDIA
@@ -896,8 +951,7 @@ fun LilyStationApp(
                     LilyTab.BACKUP -> BackupArchiveScreen(
                         hasStorageAccess = hasStorageAccess,
                         isScanning = isScanning,
-                        scanProgressCount = scanProgress.count,
-                        scanFolderLabel = scanProgress.folderLabel,
+                        scanProgressFlow = scanProgressFlow,
                         scanResult = scanResult,
                         scanConfig = scanConfig,
                         focusSection = backupFocusSection,
@@ -920,8 +974,11 @@ fun LilyStationApp(
                         onOpenApkExtractor = { showApkExtractorSheet = true },
                         onMoveToTrash = { files ->
                             scope.launch {
-                                val res = withContext(Dispatchers.IO) { TrashEngine.moveToTrash(files) }
+                                val res = withContext(Dispatchers.IO) {
+                                    TrashEngine.moveToTrash(files, context = context)
+                                }
                                 res.onSuccess { count ->
+                                    FavoritesStore.removeAll(files.map { it.absolutePath })
                                     refreshAfterFsMutation()
                                     showMessage("Moved $count item(s) to Recycle Bin")
                                 }.onFailure { err ->
@@ -943,8 +1000,11 @@ fun LilyStationApp(
                         onShowDetails = { detailsFile = it },
                         onMoveToTrash = { files ->
                             scope.launch {
-                                val res = withContext(Dispatchers.IO) { TrashEngine.moveToTrash(files) }
+                                val res = withContext(Dispatchers.IO) {
+                                    TrashEngine.moveToTrash(files, context = context)
+                                }
                                 res.onSuccess { count ->
+                                    FavoritesStore.removeAll(files.map { it.absolutePath })
                                     refreshAfterFsMutation()
                                     showMessage("Moved $count item(s) to Recycle Bin")
                                 }.onFailure { err ->
@@ -955,6 +1015,7 @@ fun LilyStationApp(
                         onShowMessage = showMessage,
                         bottomBarPadding = bottomDockPadding,
                     )
+                    }
                 }
             }
         }
@@ -1004,6 +1065,18 @@ fun LilyStationApp(
                 onRequestVideoTrim = { file, durationMs ->
                     videoTrimRequest = VideoTrimRequest(file, durationMs)
                 },
+                onToggleFavorite = { targetFile ->
+                    scope.launch {
+                        val added = FavoritesStore.toggle(targetFile)
+                        showMessage(
+                            if (added) {
+                                "Added '${targetFile.name}' to Favorites"
+                            } else {
+                                "Removed '${targetFile.name}' from Favorites"
+                            },
+                        )
+                    }
+                },
             )
         }
 
@@ -1012,20 +1085,82 @@ fun LilyStationApp(
             FilePreviewDialog(
                 file = file,
                 audioQueue = previewAudioQueue,
-                onDismiss = { previewFile = null },
+                sessionFiles = previewSessionFiles,
+                initialSessionIndex = previewSessionInitialIndex,
+                onDismiss = {
+                    previewFile = null
+                    previewSessionFiles = emptyList()
+                    previewSessionInitialIndex = 0
+                },
                 onOpenExternal = { AndroidFileIntents.openFile(context, it) },
                 onShare = { AndroidFileIntents.shareFiles(context, listOf(it)) },
                 onShowDetails = {
                     previewFile = null
+                    previewSessionFiles = emptyList()
+                    previewSessionInitialIndex = 0
                     detailsFile = it
                 },
                 onExtractRequest = { archive ->
                     previewFile = null
+                    previewSessionFiles = emptyList()
+                    previewSessionInitialIndex = 0
                     extractRequest = ExtractRequest(
                         archiveFile = archive,
                         destDir = archive.parentFile ?: explorerDir,
                     )
                 },
+                onToggleFavorite = { targetFile ->
+                    scope.launch {
+                        val added = FavoritesStore.toggle(targetFile)
+                        showMessage(
+                            if (added) {
+                                "Added '${targetFile.name}' to Favorites"
+                            } else {
+                                "Removed '${targetFile.name}' from Favorites"
+                            },
+                        )
+                    }
+                },
+            )
+        }
+
+        if (showFavoritesScreen) {
+            FavoritesScreen(
+                onDismiss = { showFavoritesScreen = false },
+                onOpenSessionItem = { session, sessionItems, index ->
+                    when (session) {
+                        FavoriteSession.MEDIA -> {
+                            val galleryItems = sessionItems.map { fav ->
+                                GalleryMediaItem(
+                                    file = File(fav.path),
+                                    lastModifiedMs = fav.lastModifiedMs,
+                                    sizeBytes = fav.sizeBytes,
+                                    contentUri = ThumbnailCache.uriForPath(fav.path),
+                                )
+                            }
+                            if (galleryItems.isNotEmpty()) {
+                                galleryState = galleryItems to index.coerceIn(0, galleryItems.lastIndex)
+                            }
+                        }
+                        FavoriteSession.NON_MEDIA,
+                        FavoriteSession.ALL, -> {
+                            val sessionFiles = sessionItems.map { File(it.path) }
+                            val safeIndex = index.coerceIn(0, (sessionFiles.size - 1).coerceAtLeast(0))
+                            val target = sessionFiles.getOrNull(safeIndex)
+                            if (target != null) {
+                                val sessionAudioQueue = sessionFiles.filter {
+                                    it.extension.lowercase(Locale.ROOT) in audioExtensions
+                                }
+                                previewSessionFiles = sessionFiles
+                                previewSessionInitialIndex = safeIndex
+                                previewAudioQueue = sessionAudioQueue
+                                previewFile = target
+                            }
+                        }
+                    }
+                },
+                onShowDetails = { detailsFile = it },
+                onShowMessage = showMessage,
             )
         }
 
@@ -1039,6 +1174,15 @@ fun LilyStationApp(
                 onDismiss = { showAppearanceScreen = false },
             )
         }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 16.dp)
+                .zIndex(20f),
+        )
     }
 
     if (showAboutSheet) {
@@ -1120,6 +1264,7 @@ fun LilyStationApp(
                         FileOpsEngine.rename(target, newName)
                     }
                     result.onSuccess { renamed ->
+                        FavoritesStore.renamePath(target.absolutePath, renamed)
                         explorerSelectedPaths = emptySet()
                         galleryState = galleryState?.let { (curItems, curIdx) ->
                             val updated = curItems.map { item ->
@@ -1150,11 +1295,12 @@ fun LilyStationApp(
                 deleteTargetFiles = null
                 scope.launch {
                     val result = withContext(Dispatchers.IO) {
-                        TrashEngine.moveToTrash(targets)
+                        TrashEngine.moveToTrash(targets, context = context)
                     }
                     result.onSuccess { count ->
-                        explorerSelectedPaths = emptySet()
                         val deletedPaths = targets.map { it.absolutePath }.toSet()
+                        FavoritesStore.removeAll(deletedPaths)
+                        explorerSelectedPaths = emptySet()
                         galleryState = galleryState?.let { (curItems, curIdx) ->
                             val remaining = curItems.filterNot { it.file.absolutePath in deletedPaths }
                             if (remaining.isEmpty()) null else remaining to curIdx.coerceIn(0, remaining.lastIndex)
@@ -1173,8 +1319,9 @@ fun LilyStationApp(
                         FileOpsEngine.deleteAll(targets)
                     }
                     result.onSuccess { count ->
-                        explorerSelectedPaths = emptySet()
                         val deletedPaths = targets.map { it.absolutePath }.toSet()
+                        FavoritesStore.removeAll(deletedPaths)
+                        explorerSelectedPaths = emptySet()
                         galleryState = galleryState?.let { (curItems, curIdx) ->
                             val remaining = curItems.filterNot { it.file.absolutePath in deletedPaths }
                             if (remaining.isEmpty()) {
@@ -1212,7 +1359,9 @@ fun LilyStationApp(
             entries = trashEntries,
             onRestore = { entry ->
                 scope.launch {
-                    val res = withContext(Dispatchers.IO) { TrashEngine.restore(listOf(entry)) }
+                    val res = withContext(Dispatchers.IO) {
+                        TrashEngine.restore(listOf(entry), context = context)
+                    }
                     res.onSuccess {
                         refreshAfterFsMutation()
                         showMessage("Restored '${entry.originalName}'")
@@ -1223,7 +1372,9 @@ fun LilyStationApp(
             },
             onDeleteForever = { entry ->
                 scope.launch {
-                    val res = withContext(Dispatchers.IO) { TrashEngine.deletePermanently(listOf(entry)) }
+                    val res = withContext(Dispatchers.IO) {
+                        TrashEngine.deletePermanently(listOf(entry), context = context)
+                    }
                     res.onSuccess {
                         refreshAfterFsMutation()
                         showMessage("Deleted '${entry.originalName}' permanently")
@@ -1234,7 +1385,9 @@ fun LilyStationApp(
             },
             onEmptyTrash = {
                 scope.launch {
-                    val res = withContext(Dispatchers.IO) { TrashEngine.emptyTrash() }
+                    val res = withContext(Dispatchers.IO) {
+                        TrashEngine.emptyTrash(context = context)
+                    }
                     res.onSuccess { count ->
                         refreshAfterFsMutation()
                         showMessage("Emptied $count item(s) from Recycle Bin")
@@ -1754,6 +1907,37 @@ private fun VideoTrimDialog(
     )
 }
 
+@Composable
+private fun TopBarCapturingRecBadge(
+    onStopAndSave: () -> Unit,
+) {
+    val capturing by LilyDiagnostics.isCapturing.collectAsState()
+    if (!capturing) return
+    Surface(
+        onClick = onStopAndSave,
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        shape = CircleShape,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .background(MaterialTheme.colorScheme.error, shape = CircleShape),
+            )
+            Text(
+                text = "REC",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
 private fun checkStorageAccess(context: Context): Boolean =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         Environment.isExternalStorageManager()
@@ -1761,5 +1945,9 @@ private fun checkStorageAccess(context: Context): Boolean =
         ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.READ_EXTERNAL_STORAGE,
-        ) == PackageManager.PERMISSION_GRANTED
+        ) == PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            ) == PackageManager.PERMISSION_GRANTED
     }

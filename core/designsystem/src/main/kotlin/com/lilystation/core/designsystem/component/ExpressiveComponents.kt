@@ -2,6 +2,7 @@ package com.lilystation.core.designsystem.component
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -336,50 +337,60 @@ fun FloatingPillNavBar(
                     val slotCount = items.size.coerceAtLeast(1)
                     val totalWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
                     val slotWidthPx = totalWidthPx / slotCount.toFloat()
+                    val slotWidthDp = with(density) { slotWidthPx.toDp() }
+                    val maxIndexF = items.lastIndex.toFloat()
 
-                    val currentPos = posAnim.value.coerceIn(0f, items.lastIndex.toFloat())
-                    val distFromWhole = min(
-                        abs(currentPos - floor(currentPos)),
-                        abs(ceil(currentPos) - currentPos),
-                    ) * 2f
-                    val stretchFraction = (
-                        distFromWhole * 0.24f + if (isDragging) 0.14f else 0f
-                    ).coerceIn(0f, 0.34f)
-                    val capsuleWidthPx = (slotWidthPx * (1f + stretchFraction)).coerceAtMost(totalWidthPx)
-                    val rawOffsetPx = currentPos * slotWidthPx - (capsuleWidthPx - slotWidthPx) * 0.5f
-                    val clampedOffsetPx = rawOffsetPx.coerceIn(0f, (totalWidthPx - capsuleWidthPx).coerceAtLeast(0f))
-                    val capsuleWidthDp = with(density) { capsuleWidthPx.toDp() }
                     val capsuleTint = lerp(
                         MaterialTheme.colorScheme.secondaryContainer,
                         MaterialTheme.colorScheme.primary,
                         0.15f,
                     ).copy(alpha = if (isDark) 0.68f else 0.84f)
-                    val capsuleBorderBrush = Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = if (isDark) 0.42f else 0.82f),
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-                        ),
-                    )
+                    val capsuleBorderBrush = remember(isDark, MaterialTheme.colorScheme.primary) {
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = if (isDark) 0.42f else 0.82f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                            ),
+                        )
+                    }
+                    val capsuleSheenBrush = remember(isDark) {
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = if (isDark) 0.16f else 0.46f),
+                                Color.Transparent,
+                            ),
+                        )
+                    }
 
-                    // Single continuous liquid-glass capsule bridging A <-> B smoothly
+                    // Single continuous liquid-glass capsule animated strictly via graphicsLayer (no relayout per frame)
                     Box(
                         modifier = Modifier
-                            .offset { IntOffset(clampedOffsetPx.roundToInt(), 0) }
-                            .width(capsuleWidthDp)
+                            .width(slotWidthDp)
                             .fillMaxHeight()
                             .graphicsLayer {
+                                val currentPos = posAnim.value.coerceIn(0f, maxIndexF)
+                                val distFromWhole = min(
+                                    abs(currentPos - floor(currentPos)),
+                                    abs(ceil(currentPos) - currentPos),
+                                ) * 2f
+                                val stretchFraction = (
+                                    distFromWhole * 0.24f + if (isDragging) 0.14f else 0f
+                                ).coerceIn(0f, 0.34f)
+                                val targetScaleX = 1f + stretchFraction
+                                val capsuleWidthPx = (slotWidthPx * targetScaleX).coerceAtMost(totalWidthPx)
+                                val effectiveScaleX = capsuleWidthPx / slotWidthPx
+                                val rawOffsetPx = currentPos * slotWidthPx - (capsuleWidthPx - slotWidthPx) * 0.5f
+                                val clampedOffsetPx = rawOffsetPx.coerceIn(
+                                    0f,
+                                    (totalWidthPx - capsuleWidthPx).coerceAtLeast(0f),
+                                )
+                                translationX = clampedOffsetPx + (capsuleWidthPx - slotWidthPx) * 0.5f
+                                scaleX = effectiveScaleX
                                 scaleY = 1f - stretchFraction * 0.18f
                             }
                             .clip(CircleShape)
                             .background(capsuleTint)
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = if (isDark) 0.16f else 0.46f),
-                                        Color.Transparent,
-                                    ),
-                                ),
-                            )
+                            .background(capsuleSheenBrush)
                             .border(1.dp, capsuleBorderBrush, CircleShape),
                     )
 
@@ -395,7 +406,7 @@ fun FloatingPillNavBar(
                                     onHorizontalDrag = { change, dragAmount ->
                                         change.consume()
                                         val deltaSlots = dragAmount / slotWidthPx
-                                        val nextPos = (posAnim.value + deltaSlots).coerceIn(0f, items.lastIndex.toFloat())
+                                        val nextPos = (posAnim.value + deltaSlots).coerceIn(0f, maxIndexF)
                                         scope.launch { posAnim.snapTo(nextPos) }
                                     },
                                     onDragEnd = {
@@ -412,20 +423,23 @@ fun FloatingPillNavBar(
                             },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val baseIconDp = (21.dp * clampedScale).coerceIn(17.dp, 24.dp)
                         items.forEachIndexed { index, item ->
                             val selected = index == selectedIndex
-                            val proximity = (1f - abs(currentPos - index)).coerceIn(0f, 1f)
                             val showLabel = when (navLabelMode) {
                                 NavLabelMode.ALWAYS -> true
                                 NavLabelMode.SELECTED_ONLY -> selected
                                 NavLabelMode.NEVER -> false
                             }
-                            val contentColor = lerp(
-                                MaterialTheme.colorScheme.onSurfaceVariant,
-                                MaterialTheme.colorScheme.onSecondaryContainer,
-                                proximity,
+                            val contentColor by animateColorAsState(
+                                targetValue = if (selected) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
+                                label = "navItemColor",
                             )
-                            val iconScale = 1f + 0.08f * proximity
                             val interactionSource = remember { MutableInteractionSource() }
 
                             Box(
@@ -449,13 +463,20 @@ fun FloatingPillNavBar(
                                         imageVector = item.icon,
                                         contentDescription = item.label,
                                         tint = contentColor,
-                                        modifier = Modifier.size((21.dp * clampedScale * iconScale).coerceIn(17.dp, 25.dp)),
+                                        modifier = Modifier
+                                            .size(baseIconDp)
+                                            .graphicsLayer {
+                                                val proximity = (1f - abs(posAnim.value - index)).coerceIn(0f, 1f)
+                                                val s = 1f + 0.08f * proximity
+                                                scaleX = s
+                                                scaleY = s
+                                            },
                                     )
                                     if (showLabel) {
                                         Text(
                                             text = item.label,
                                             style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = if (proximity > 0.5f) FontWeight.SemiBold else FontWeight.Medium,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                             color = contentColor,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,

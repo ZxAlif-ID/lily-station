@@ -57,7 +57,7 @@ fun AboutCreditsSheet(
         runCatching {
             @Suppress("DEPRECATION")
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: "0.4.0-alpha.5"
+        }.getOrNull() ?: "0.4.0-alpha.6"
     }
 
     ModalBottomSheet(
@@ -194,7 +194,7 @@ fun AboutCreditsSheet(
                 ) {
                     Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Dump Diagnostic Log (/sdcard/Lily/)")
+                    Text("Save Diagnostic Log (/sdcard/Lily/lily-station-latest.txt)")
                 }
             }
 

@@ -1,6 +1,7 @@
 package com.lilystation.core.model
 
 import java.io.File
+import java.util.PriorityQueue
 
 /**
  * Dynamic filesystem auto-scanner that discovers folders, categories, media metadata,
@@ -29,18 +30,23 @@ object StorageScanner {
         val platformCounts = mutableMapOf<MediaPlatform, Int>()
 
         val folderStats = mutableMapOf<String, FolderAccumulator>()
-        val mediaFiles = mutableListOf<DiscoveredFile>()
-        val vaultFiles = mutableListOf<DiscoveredFile>()
-        val archiveFiles = mutableListOf<DiscoveredFile>()
+        val maxIndexed = config.maxIndexedItems.coerceAtLeast(1)
+        val maxMedia = maxMediaPreviewItems.coerceAtLeast(1)
+
+        val byOldestFirst = compareBy<DiscoveredFile> { it.lastModifiedMs }.thenBy { it.path }
+        val bySmallestFirst = compareBy<DiscoveredFile> { it.sizeBytes }.thenBy { it.path }
+
+        val mediaHeap = PriorityQueue(maxMedia + 1, byOldestFirst)
+        val vaultHeap = PriorityQueue(maxIndexed + 1, byOldestFirst)
+        val archiveHeap = PriorityQueue(maxIndexed + 1, bySmallestFirst)
         val sensitiveFiles = mutableListOf<DiscoveredFile>()
-        val audioFiles = mutableListOf<DiscoveredFile>()
-        val docFiles = mutableListOf<DiscoveredFile>()
-        val apkFiles = mutableListOf<DiscoveredFile>()
-        val largeFiles = mutableListOf<DiscoveredFile>()
-        val junkFiles = mutableListOf<DiscoveredFile>()
+        val audioHeap = PriorityQueue(maxIndexed + 1, byOldestFirst)
+        val docHeap = PriorityQueue(maxIndexed + 1, byOldestFirst)
+        val apkHeap = PriorityQueue(maxIndexed + 1, byOldestFirst)
+        val largeHeap = PriorityQueue(maxIndexed + 1, bySmallestFirst)
+        val junkHeap = PriorityQueue(maxIndexed + 1, bySmallestFirst)
 
         val visitedCanonicalDirs = mutableSetOf<String>()
-        val maxIndexed = config.maxIndexedItems.coerceAtLeast(1)
         val largeThreshold = minOf(config.coldArchiveThresholdBytes, config.largeFileFloorBytes)
 
         var totalScanned = 0
@@ -98,10 +104,10 @@ object StorageScanner {
                 val category = DynamicStorageClassifier.detectCategory(fileName)
                 val isSensitive = DynamicStorageClassifier.isSensitiveCredentialFile(fileName)
 
-                if (DynamicStorageClassifier.isJunkOrTempCandidate(scopedPath, size) &&
-                    junkFiles.size < maxIndexed * 2
-                ) {
-                    junkFiles.add(
+                if (DynamicStorageClassifier.isJunkOrTempCandidate(scopedPath, size)) {
+                    offerTopKBySize(
+                        junkHeap,
+                        maxIndexed,
                         DiscoveredFile(
                             path = filePath,
                             relativePath = relPath,
@@ -157,27 +163,23 @@ object StorageScanner {
                 if (isSensitive) {
                     sensitiveFiles.add(discovered)
                 }
-                if ((category == FileCategory.VIDEOS || category == FileCategory.IMAGES) &&
-                    mediaFiles.size < maxMediaPreviewItems
-                ) {
-                    mediaFiles.add(discovered)
+                if (maxMediaPreviewItems > 0 && (category == FileCategory.VIDEOS || category == FileCategory.IMAGES)) {
+                    offerTopKByDate(mediaHeap, maxMedia, discovered)
                 }
-                if (tier == StorageTier.INSTANT_VAULT && vaultFiles.size < maxIndexed) {
-                    vaultFiles.add(discovered)
+                if (tier == StorageTier.INSTANT_VAULT) {
+                    offerTopKByDate(vaultHeap, maxIndexed, discovered)
                 }
-                if ((tier == StorageTier.COLD_ARCHIVE || category == FileCategory.ARCHIVES) &&
-                    archiveFiles.size < maxIndexed
-                ) {
-                    archiveFiles.add(discovered)
+                if (tier == StorageTier.COLD_ARCHIVE || category == FileCategory.ARCHIVES) {
+                    offerTopKBySize(archiveHeap, maxIndexed, discovered)
                 }
                 when (category) {
-                    FileCategory.AUDIO -> if (audioFiles.size < maxIndexed) audioFiles.add(discovered)
-                    FileCategory.DOCUMENTS -> if (docFiles.size < maxIndexed) docFiles.add(discovered)
-                    FileCategory.APKS -> if (apkFiles.size < maxIndexed) apkFiles.add(discovered)
+                    FileCategory.AUDIO -> offerTopKByDate(audioHeap, maxIndexed, discovered)
+                    FileCategory.DOCUMENTS -> offerTopKByDate(docHeap, maxIndexed, discovered)
+                    FileCategory.APKS -> offerTopKByDate(apkHeap, maxIndexed, discovered)
                     else -> Unit
                 }
-                if (size >= largeThreshold && largeFiles.size < maxIndexed * 2) {
-                    largeFiles.add(discovered)
+                if (size >= largeThreshold) {
+                    offerTopKBySize(largeHeap, maxIndexed, discovered)
                 }
 
                 val acc = folderStats.getOrPut(dirPath) {
@@ -217,19 +219,55 @@ object StorageScanner {
             categoryBytes = categoryBytes.toMap(),
             platformCounts = platformCounts.toMap(),
             topFolders = topFolders,
-            mediaFiles = mediaFiles.sortedByDescending { it.lastModifiedMs },
-            vaultFiles = vaultFiles.sortedByDescending { it.lastModifiedMs },
-            archiveFiles = archiveFiles.sortedByDescending { it.sizeBytes },
+            mediaFiles = if (maxMediaPreviewItems > 0) mediaHeap.sortedByDescending { it.lastModifiedMs } else emptyList(),
+            vaultFiles = vaultHeap.sortedByDescending { it.lastModifiedMs },
+            archiveFiles = archiveHeap.sortedByDescending { it.sizeBytes },
             sensitiveFiles = sensitiveFiles.toList(),
             duplicateCount = duplicateCount,
             ignoredCount = ignoredCount,
             ignoredBytes = ignoredBytes,
-            audioFiles = audioFiles.sortedByDescending { it.lastModifiedMs },
-            docFiles = docFiles.sortedByDescending { it.lastModifiedMs },
-            apkFiles = apkFiles.sortedByDescending { it.lastModifiedMs },
-            largeFiles = largeFiles.sortedByDescending { it.sizeBytes }.take(maxIndexed),
-            junkFiles = junkFiles.sortedByDescending { it.sizeBytes }.take(maxIndexed),
+            audioFiles = audioHeap.sortedByDescending { it.lastModifiedMs },
+            docFiles = docHeap.sortedByDescending { it.lastModifiedMs },
+            apkFiles = apkHeap.sortedByDescending { it.lastModifiedMs },
+            largeFiles = largeHeap.sortedByDescending { it.sizeBytes },
+            junkFiles = junkHeap.sortedByDescending { it.sizeBytes },
         )
+    }
+
+    private fun offerTopKByDate(
+        heap: PriorityQueue<DiscoveredFile>,
+        limit: Int,
+        candidate: DiscoveredFile,
+    ) {
+        if (heap.size < limit) {
+            heap.offer(candidate)
+            return
+        }
+        val smallest = heap.peek() ?: return
+        if (candidate.lastModifiedMs > smallest.lastModifiedMs ||
+            (candidate.lastModifiedMs == smallest.lastModifiedMs && candidate.path > smallest.path)
+        ) {
+            heap.poll()
+            heap.offer(candidate)
+        }
+    }
+
+    private fun offerTopKBySize(
+        heap: PriorityQueue<DiscoveredFile>,
+        limit: Int,
+        candidate: DiscoveredFile,
+    ) {
+        if (heap.size < limit) {
+            heap.offer(candidate)
+            return
+        }
+        val smallest = heap.peek() ?: return
+        if (candidate.sizeBytes > smallest.sizeBytes ||
+            (candidate.sizeBytes == smallest.sizeBytes && candidate.path > smallest.path)
+        ) {
+            heap.poll()
+            heap.offer(candidate)
+        }
     }
 
     private fun isRestrictedAndroidDir(path: String): Boolean =

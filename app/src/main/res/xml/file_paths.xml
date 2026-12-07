@@ -3,10 +3,19 @@
     <external-path
         name="external_files"
         path="." />
+    <external-files-path
+        name="apk_backups"
+        path="apk-backups/" />
     <cache-path
-        name="cache_files"
-        path="." />
+        name="shared_cache"
+        path="shared/" />
     <files-path
-        name="internal_files"
-        path="." />
+        name="logs_files"
+        path="logs/" />
+    <files-path
+        name="exports_files"
+        path="exports/" />
+    <files-path
+        name="internal_apk_backups"
+        path="apk-backups/" />
 </paths>
