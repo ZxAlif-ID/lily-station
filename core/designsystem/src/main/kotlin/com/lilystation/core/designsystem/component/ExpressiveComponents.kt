@@ -345,11 +345,12 @@ fun FloatingPillNavBar(
                         MaterialTheme.colorScheme.primary,
                         0.15f,
                     ).copy(alpha = if (isDark) 0.68f else 0.84f)
-                    val capsuleBorderBrush = remember(isDark, MaterialTheme.colorScheme.primary) {
+                    val primaryColor = MaterialTheme.colorScheme.primary
+                    val capsuleBorderBrush = remember(isDark, primaryColor) {
                         Brush.verticalGradient(
                             listOf(
                                 Color.White.copy(alpha = if (isDark) 0.42f else 0.82f),
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                primaryColor.copy(alpha = 0.22f),
                             ),
                         )
                     }
