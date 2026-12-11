@@ -19,6 +19,7 @@ import android.util.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import com.lilystation.app.engine.SplitApkInstallerEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -38,6 +39,8 @@ data class ApkMetadata(
     val minSdk: Int,
     val targetSdk: Int,
     val icon: ImageBitmap?,
+    val splitCount: Int = 0,
+    val bundleFormat: String? = null,
 )
 
 object ThumbnailCache {
@@ -83,7 +86,8 @@ object ThumbnailCache {
 
     fun isThumbnailable(file: File): Boolean {
         val ext = file.extension.lowercase(Locale.ROOT)
-        return ext in imageExtensions || ext in videoExtensions || ext == "pdf" || ext == "apk"
+        return ext in imageExtensions || ext in videoExtensions || ext == "pdf" ||
+            ext in SplitApkInstallerEngine.supportedExtensions
     }
 
     suspend fun loadThumbnail(context: Context, file: File, targetPx: Int = 256): ImageBitmap? {
@@ -137,7 +141,7 @@ object ThumbnailCache {
                         ext in imageExtensions -> decodeSampledImage(file, targetPx, preferRgb565 = true)
                         ext in videoExtensions -> videoFrame(file, targetPx)
                         ext == "pdf" -> renderPdfFirstPage(file, targetPx)
-                        ext == "apk" -> inspectApkInternal(appContext, file)?.icon
+                        ext in SplitApkInstallerEngine.supportedExtensions -> inspectApkInternal(appContext, file)?.icon
                         else -> null
                     }
                 }.getOrNull()
@@ -318,6 +322,25 @@ object ThumbnailCache {
 
     @Suppress("DEPRECATION")
     private fun inspectApkInternal(context: Context, file: File): ApkMetadata? {
+        if (SplitApkInstallerEngine.isSplitBundleFile(file)) {
+            val bundle = SplitApkInstallerEngine.inspectBundle(context, file) ?: return null
+            val icon = bundle.iconBytes?.let { bytes ->
+                runCatching {
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                }.getOrNull()
+            }
+            return ApkMetadata(
+                appLabel = bundle.appName,
+                packageName = bundle.packageName,
+                versionName = bundle.versionName,
+                versionCode = bundle.versionCode,
+                minSdk = bundle.minSdk,
+                targetSdk = bundle.targetSdk,
+                icon = icon,
+                splitCount = bundle.apkCount,
+                bundleFormat = file.extension.uppercase(Locale.ROOT),
+            )
+        }
         val pm = context.packageManager
         val info = pm.getPackageArchiveInfo(file.absolutePath, PackageManager.GET_ACTIVITIES) ?: return null
         val appInfo = info.applicationInfo ?: return null
@@ -336,6 +359,7 @@ object ThumbnailCache {
             minSdk = appInfo.minSdkVersion,
             targetSdk = appInfo.targetSdkVersion,
             icon = icon,
+            splitCount = 1,
         )
     }
 

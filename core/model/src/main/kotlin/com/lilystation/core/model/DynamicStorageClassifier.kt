@@ -22,7 +22,7 @@ object DynamicStorageClassifier {
     private val archiveExts = setOf(
         "zip", "7z", "rar", "tar", "zst", "xz", "gz", "bz2", "cbz", "cbr", "tgz", "tbz", "tbz2", "txz", "lz", "lz4", "lzma",
     )
-    private val apkExts = setOf("apk", "apkm", "apks", "xapk")
+    private val apkExts = setOf("apk", "apkm", "apks", "apk+", "xapk")
 
     private val junkExts = setOf(
         "tmp", "temp", "part", "crdownload", "download", "partial", "cache", "bak", "old", "swp", "swo", "dmp", "chk", "orig",

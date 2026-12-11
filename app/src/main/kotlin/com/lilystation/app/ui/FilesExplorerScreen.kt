@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PushPin
@@ -93,6 +94,7 @@ import com.lilystation.app.engine.BrowserEntry
 import com.lilystation.app.engine.FavoritesStore
 import com.lilystation.app.engine.FileOpsEngine
 import com.lilystation.app.engine.FileSortOrder
+import com.lilystation.app.engine.SplitApkInstallerEngine
 import com.lilystation.app.preview.GalleryMediaItem
 import com.lilystation.app.util.AndroidFileIntents
 import com.lilystation.core.designsystem.component.EmptyStateCard
@@ -900,6 +902,10 @@ fun FilesExplorerScreen(
                                     menuTargetEntry = null
                                     AndroidFileIntents.openFile(context, entry.file)
                                 },
+                                onInstallPackage = {
+                                    menuTargetEntry = null
+                                    AndroidFileIntents.installApk(context, entry.file)
+                                },
                                 onExtract = {
                                     menuTargetEntry = null
                                     onRequestExtract(entry.file, currentDir)
@@ -952,6 +958,7 @@ private fun EntryOverflowMenu(
     onOpenOrPreview: () -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenWith: () -> Unit,
+    onInstallPackage: () -> Unit,
     onExtract: () -> Unit,
     onRename: () -> Unit,
     onCopy: () -> Unit,
@@ -976,6 +983,21 @@ private fun EntryOverflowMenu(
             onClick = onOpenOrPreview,
         )
         if (!entry.isDirectory) {
+            if (SplitApkInstallerEngine.isSupportedInstallerName(entry.name)) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            if (SplitApkInstallerEngine.isSplitBundleFile(entry.file)) {
+                                "Install Split Bundle"
+                            } else {
+                                "Install APK"
+                            },
+                        )
+                    },
+                    leadingIcon = { Icon(Icons.Rounded.InstallMobile, contentDescription = null) },
+                    onClick = onInstallPackage,
+                )
+            }
             DropdownMenuItem(
                 text = { Text(if (isFavorite) "Remove from Favorites" else "Add to Favorites") },
                 leadingIcon = {

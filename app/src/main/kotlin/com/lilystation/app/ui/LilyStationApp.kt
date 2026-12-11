@@ -74,6 +74,7 @@ import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -1404,7 +1405,15 @@ fun LilyStationApp(
         ApkExtractorSheet(
             onExtracted = { outFile ->
                 refreshAfterFsMutation()
-                showMessage("Extracted APK: ${outFile.name}")
+                scope.launch {
+                    val res = snackbarHostState.showSnackbar(
+                        message = "Extracted APK: ${outFile.name}",
+                        actionLabel = "Install",
+                    )
+                    if (res == SnackbarResult.ActionPerformed) {
+                        AndroidFileIntents.installApk(context, outFile)
+                    }
+                }
             },
             onError = showMessage,
             onDismiss = { showApkExtractorSheet = false },

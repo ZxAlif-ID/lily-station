@@ -2,6 +2,16 @@
 
 Semua perubahan penting pada proyek **Lily Station** dicatat di berkas ini.
 
+## [0.4.0-alpha.8] - 2026-12-11
+
+### Added
+- **Built-In On-Device Split APK Installer (`SplitApkInstallerEngine`, `SplitApkInstallReceiver`):** Mendukung pemasangan langsung di perangkat tanpa ADB untuk bundel `.apks`, `.apk+`, `.xapk`, `.apkm`, maupun `.apk` tunggal via `PackageInstaller.Session` (`MODE_FULL_INSTALL`, streaming `openWrite`/`fsync`, `PendingIntent` eksplisit `FLAG_MUTABLE` patuh Android 12–16, dan dialog konfirmasi sistem native pada `STATUS_PENDING_USER_ACTION`).
+- **Bundle Metadata & Preview (`ThumbnailCache`, `FilePreviewDialog`, `FilesExplorerScreen`, `MainActivity`):** Menambahkan inspeksi ikon & metadata bundel split APK pada pratinjau/thumbnail, tombol `Install Bundle` langsung di pratinjau, menu `Install Split Bundle` di `Files`, aksi `Install` setelah ekstraksi pada `ApkExtractorSheet`, serta penanganan `ACTION_VIEW` untuk `.apks`/`.apk+`/`.xapk`/`.apkm`.
+
+### Fixed
+- **Split APK Bundle Extraction (`ApkExtractorEngine`, `AndroidManifest.xml`):** Menambahkan izin `QUERY_ALL_PACKAGES` untuk visibilitas aplikasi terinstal penuh, membaca `sourceDir`/`splitSourceDirs` (dengan fallback `splitPublicSourceDirs` agar array kosong tidak mengabaikan split), serta menulis arsip `.apks` menggunakan `ZipArchiveOutputStream` (`STORED`, UTF-8, Zip64 `AsNeeded`) lengkap dengan `meta.sai_v2.json`, `info.json`, dan `icon.png` agar valid di Lily Station, SAI, ZArchiver, maupun File Manager +.
+- **Unit Tests (`Stage4EnginesTest`):** Menambahkan pengujian JVM untuk metadata SAI v2/icon pada `.apks`, ekstraksi dan pengurutan `.apkm`/`.apk+`, proteksi Zip-Slip, dan deteksi ekstensi bundel APK.
+
 ## [0.4.0-alpha.7] - 2026-12-11
 
 ### Fixed

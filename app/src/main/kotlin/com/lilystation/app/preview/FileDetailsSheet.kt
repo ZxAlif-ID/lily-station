@@ -420,7 +420,7 @@ internal fun previewCategoryOf(file: File): FileCategory {
         ext in ThumbnailCache.videoExtensions -> FileCategory.VIDEOS
         ext in ThumbnailCache.imageExtensions || ext in setOf("svg", "tiff", "ico") -> FileCategory.IMAGES
         ext in setOf("mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "wma", "amr", "mid") -> FileCategory.AUDIO
-        ext == "apk" || ext == "apks" || ext == "xapk" -> FileCategory.APKS
+        ext in setOf("apk", "apks", "apk+", "xapk", "apkm") -> FileCategory.APKS
         isArchiveFileName(name) || ext in setOf("zst", "xz", "gz", "bz2", "iso") -> FileCategory.ARCHIVES
         ext == "pdf" || ext in PREVIEW_TEXT_EXTENSIONS ||
             ext in setOf("doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "epub", "rtf") -> FileCategory.DOCUMENTS

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
@@ -70,6 +71,7 @@ import com.lilystation.app.engine.InstalledAppInfo
 import com.lilystation.app.engine.TrashEngine
 import com.lilystation.app.engine.TrashEntry
 import com.lilystation.app.engine.TreemapNode
+import com.lilystation.app.util.AndroidFileIntents
 import com.lilystation.core.designsystem.component.EmptyStateCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -336,6 +338,7 @@ fun ApkExtractorSheet(
     var includeSystem by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var busyPkg by remember { mutableStateOf<String?>(null) }
+    var extractedByPkg by remember { mutableStateOf<Map<String, File>>(emptyMap()) }
 
     LaunchedEffect(includeSystem) {
         isLoading = true
@@ -488,24 +491,41 @@ fun ApkExtractorSheet(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                OutlinedButton(
-                                    enabled = busyPkg == null,
-                                    onClick = {
-                                        busyPkg = app.packageName
-                                        scope.launch {
-                                            val res = withContext(Dispatchers.IO) {
-                                                ApkExtractorEngine.extractApk(context, app)
+                                val extractedFile = extractedByPkg[app.packageName]
+                                if (extractedFile != null && extractedFile.isFile) {
+                                    OutlinedButton(
+                                        enabled = busyPkg == null,
+                                        onClick = {
+                                            AndroidFileIntents.installApk(context, extractedFile)
+                                        },
+                                    ) {
+                                        Icon(Icons.Rounded.InstallMobile, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Install")
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        enabled = busyPkg == null,
+                                        onClick = {
+                                            busyPkg = app.packageName
+                                            scope.launch {
+                                                val res = withContext(Dispatchers.IO) {
+                                                    ApkExtractorEngine.extractApk(context, app)
+                                                }
+                                                busyPkg = null
+                                                res.onSuccess { outFile ->
+                                                    extractedByPkg = extractedByPkg + (app.packageName to outFile)
+                                                    onExtracted(outFile)
+                                                }.onFailure {
+                                                    onError("Extract failed: ${it.message}")
+                                                }
                                             }
-                                            busyPkg = null
-                                            res.onSuccess(onExtracted).onFailure {
-                                                onError("Extract failed: ${it.message}")
-                                            }
-                                        }
-                                    },
-                                ) {
-                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(if (busyPkg == app.packageName) "..." else "Extract")
+                                        },
+                                    ) {
+                                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (busyPkg == app.packageName) "..." else "Extract")
+                                    }
                                 }
                             }
                         }

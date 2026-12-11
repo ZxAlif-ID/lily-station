@@ -4,13 +4,20 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
 import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.apache.commons.compress.archivers.zip.Zip64Mode
+import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
+import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream
 import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -20,7 +27,6 @@ import java.util.Locale
 import java.util.UUID
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 
 data class TrashEntry(
     val id: String,
@@ -410,18 +416,34 @@ data class InstalledAppInfo(
     val sizeBytes: Long,
     val isSystemApp: Boolean,
     val splitApkPaths: List<String> = emptyList(),
+    val versionCode: Long = 1L,
+    val minSdk: Int = 0,
+    val targetSdk: Int = 0,
 ) {
     val isSplitBundle: Boolean get() = splitApkPaths.isNotEmpty()
     val totalApkCount: Int get() = 1 + splitApkPaths.size
 }
 
+data class ApkBundleMetadata(
+    val packageName: String,
+    val appName: String,
+    val versionName: String,
+    val versionCode: Long = 1L,
+    val minSdk: Int = 0,
+    val targetSdk: Int = 0,
+    val iconPngBytes: ByteArray? = null,
+    val exportedAtMs: Long = System.currentTimeMillis(),
+)
+
 /**
- * Queries launchable installed packages via [PackageManager] and extracts standalone base APKs
+ * Queries installed packages via [PackageManager] and extracts standalone base APKs
  * or split APK bundles (`.apks`) into `/sdcard/Lily/APK-Backups/`.
  */
 object ApkExtractorEngine {
     private const val STREAM_BUFFER_BYTES = 64 * 1024
+    private const val ICON_MAX_PX = 192
     private val safeNameRegex = Regex("[^A-Za-z0-9._-]+")
+
     fun loadInstalledApps(context: Context, includeSystem: Boolean = false): List<InstalledAppInfo> {
         val pm = context.applicationContext.packageManager
         val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -432,49 +454,79 @@ object ApkExtractorEngine {
             pm.queryIntentActivities(launchIntent, 0)
         }.mapNotNull { it.activityInfo?.packageName }.toSet()
 
-        val apps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0L))
+        val installedPackages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0L))
         } else {
             @Suppress("DEPRECATION")
-            pm.getInstalledApplications(0)
+            pm.getInstalledPackages(0)
         }
 
-        val candidates = if (apps.size > resolvedPkgs.size) apps else {
-            resolvedPkgs.mapNotNull { pkg ->
-                runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull()
+        val byPkg = LinkedHashMap<String, android.content.pm.PackageInfo>(installedPackages.size + resolvedPkgs.size)
+        for (pkgInfo in installedPackages) {
+            byPkg[pkgInfo.packageName] = pkgInfo
+        }
+        for (pkg in resolvedPkgs) {
+            if (pkg !in byPkg) {
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0L))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.getPackageInfo(pkg, 0)
+                    }
+                }.getOrNull()?.let { byPkg[pkg] = it }
             }
         }
 
-        return candidates.mapNotNull { appInfo ->
+        return byPkg.values.mapNotNull { pkgInfo ->
+            val appInfo = pkgInfo.applicationInfo ?: return@mapNotNull null
             val isSys = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-            if (!includeSystem && isSys && appInfo.packageName !in resolvedPkgs) {
-                return@mapNotNull null
-            }
             if (!includeSystem && isSys) return@mapNotNull null
-            val apkPath = appInfo.publicSourceDir ?: appInfo.sourceDir ?: return@mapNotNull null
+
+            val apkPath = appInfo.sourceDir?.takeIf { it.isNotBlank() }
+                ?: appInfo.publicSourceDir?.takeIf { it.isNotBlank() }
+                ?: return@mapNotNull null
             val apkFile = File(apkPath)
             if (!apkFile.isFile) return@mapNotNull null
-            val validSplits = (appInfo.splitPublicSourceDirs ?: appInfo.splitSourceDirs)
-                .orEmpty()
-                .distinct()
+            val baseCanonical = runCatching { apkFile.canonicalPath }.getOrDefault(apkFile.absolutePath)
+
+            // Prefer splitSourceDirs (as File Manager + does) and merge splitPublicSourceDirs
+            // rather than `splitPublicSourceDirs ?: splitSourceDirs`, which can evaluate to an empty array.
+            val rawSplits = buildList {
+                appInfo.splitSourceDirs?.forEach { add(it) }
+                appInfo.splitPublicSourceDirs?.forEach { add(it) }
+            }
+            val validSplits = rawSplits
+                .asSequence()
+                .filter { it.isNotBlank() }
                 .map { File(it) }
-                .filter { it.isFile && it.absolutePath != apkFile.absolutePath }
+                .filter { it.isFile }
+                .distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }
+                .filter {
+                    val splitCanonical = runCatching { it.canonicalPath }.getOrDefault(it.absolutePath)
+                    splitCanonical != baseCanonical
+                }
+                .toList()
+
             val totalBytes = apkFile.length().coerceAtLeast(0L) +
                 validSplits.sumOf { it.length().coerceAtLeast(0L) }
-            val label = pm.getApplicationLabel(appInfo)?.toString()?.trim().orEmpty()
+            val label = runCatching { pm.getApplicationLabel(appInfo)?.toString()?.trim().orEmpty() }
+                .getOrDefault("")
                 .ifEmpty { appInfo.packageName }
-            val ver = runCatching {
-                @Suppress("DEPRECATION")
-                pm.getPackageInfo(appInfo.packageName, 0).versionName
-            }.getOrNull().orEmpty().ifEmpty { "1.0" }
+            val verName = pkgInfo.versionName?.trim().orEmpty().ifEmpty { "1.0" }
+            val verCode = pkgInfo.longVersionCode
+
             InstalledAppInfo(
                 packageName = appInfo.packageName,
                 appName = label,
-                versionName = ver,
+                versionName = verName,
                 sourceApkPath = apkPath,
                 sizeBytes = totalBytes,
                 isSystemApp = isSys,
                 splitApkPaths = validSplits.map { it.absolutePath },
+                versionCode = verCode,
+                minSdk = appInfo.minSdkVersion,
+                targetSdk = appInfo.targetSdkVersion,
             )
         }
             .distinctBy { it.packageName }
@@ -486,11 +538,22 @@ object ApkExtractorEngine {
         val outDir = resolveBackupDir(context)
         val safeLabel = app.appName.replace(safeNameRegex, "_").trim('_').ifEmpty { app.packageName }
         val safeVer = app.versionName.replace(safeNameRegex, "_").trim('_').ifEmpty { "1.0" }
+        val iconBytes = loadAppIconPngBytes(context.applicationContext, app.packageName)
+        val metadata = ApkBundleMetadata(
+            packageName = app.packageName,
+            appName = app.appName,
+            versionName = app.versionName,
+            versionCode = app.versionCode,
+            minSdk = app.minSdk,
+            targetSdk = app.targetSdk,
+            iconPngBytes = iconBytes,
+        )
         val dest = extractAppFiles(
             baseApk = src,
             splitApks = app.splitApkPaths.map { File(it) },
             outDir = outDir,
             baseFileName = "${safeLabel}_v${safeVer}",
+            metadata = metadata,
         )
         val mimeType = if (dest.extension.equals("apks", ignoreCase = true)) {
             "application/zip"
@@ -511,6 +574,7 @@ object ApkExtractorEngine {
         splitApks: List<File>,
         outDir: File,
         baseFileName: String,
+        metadata: ApkBundleMetadata? = null,
     ): File {
         require(baseApk.isFile) { "Source APK unreadable: ${baseApk.absolutePath}" }
         if (!outDir.exists()) outDir.mkdirs()
@@ -534,7 +598,7 @@ object ApkExtractorEngine {
             if (validSplits.isEmpty()) {
                 baseApk.copyTo(tmpFile, overwrite = true)
             } else {
-                writeStoredApksBundle(tmpFile, baseApk, validSplits)
+                writeStoredApksBundle(tmpFile, baseApk, validSplits, metadata)
             }
             if (!tmpFile.renameTo(dest)) {
                 tmpFile.copyTo(dest, overwrite = true)
@@ -551,16 +615,31 @@ object ApkExtractorEngine {
         destFile: File,
         baseApk: File,
         splitApks: List<File>,
+        metadata: ApkBundleMetadata?,
     ) {
         val usedNames = hashSetOf("base.apk")
         val buffer = ByteArray(STREAM_BUFFER_BYTES)
-        ZipOutputStream(BufferedOutputStream(FileOutputStream(destFile), STREAM_BUFFER_BYTES)).use { zos ->
+        ZipArchiveOutputStream(BufferedOutputStream(FileOutputStream(destFile), STREAM_BUFFER_BYTES)).use { zos ->
+            zos.encoding = StandardCharsets.UTF_8.name()
+            zos.setUseZip64(Zip64Mode.AsNeeded)
+            zos.setCreateUnicodeExtraFields(ZipArchiveOutputStream.UnicodeExtraFieldPolicy.NOT_ENCODEABLE)
+
             writeStoredZipEntry(zos, "base.apk", baseApk, buffer)
             splitApks.forEachIndexed { index, splitFile ->
                 val rawName = splitFile.name.ifBlank { "split_${index + 1}.apk" }
                 val entryName = resolveUniqueEntryName(rawName, usedNames, index + 1)
                 usedNames.add(entryName)
                 writeStoredZipEntry(zos, entryName, splitFile, buffer)
+            }
+
+            if (metadata != null) {
+                val totalApkBytes = baseApk.length().coerceAtLeast(0L) +
+                    splitApks.sumOf { it.length().coerceAtLeast(0L) }
+                writeStoredBytesEntry(zos, "meta.sai_v2.json", buildSaiV2MetadataJson(metadata, totalApkBytes))
+                writeStoredBytesEntry(zos, "info.json", buildBundleInfoJson(metadata))
+                metadata.iconPngBytes?.takeIf { it.isNotEmpty() }?.let { iconBytes ->
+                    writeStoredBytesEntry(zos, "icon.png", iconBytes)
+                }
             }
         }
     }
@@ -586,19 +665,19 @@ object ApkExtractorEngine {
     }
 
     private fun writeStoredZipEntry(
-        zos: ZipOutputStream,
+        zos: ZipArchiveOutputStream,
         entryName: String,
         sourceFile: File,
         buffer: ByteArray,
     ) {
         val fileSize = sourceFile.length().coerceAtLeast(0L)
-        val entry = ZipEntry(entryName).apply {
+        val entry = ZipArchiveEntry(entryName).apply {
             method = ZipEntry.STORED
             size = fileSize
             compressedSize = fileSize
             crc = computeCrc32(sourceFile, buffer)
         }
-        zos.putNextEntry(entry)
+        zos.putArchiveEntry(entry)
         FileInputStream(sourceFile).use { input ->
             while (true) {
                 val read = input.read(buffer)
@@ -606,8 +685,112 @@ object ApkExtractorEngine {
                 zos.write(buffer, 0, read)
             }
         }
-        zos.closeEntry()
+        zos.closeArchiveEntry()
     }
+
+    private fun writeStoredBytesEntry(
+        zos: ZipArchiveOutputStream,
+        entryName: String,
+        bytes: ByteArray,
+    ) {
+        val crc = CRC32().apply { update(bytes) }.value
+        val entry = ZipArchiveEntry(entryName).apply {
+            method = ZipEntry.STORED
+            size = bytes.size.toLong()
+            compressedSize = bytes.size.toLong()
+            this.crc = crc
+        }
+        zos.putArchiveEntry(entry)
+        zos.write(bytes)
+        zos.closeArchiveEntry()
+    }
+
+    private fun buildSaiV2MetadataJson(meta: ApkBundleMetadata, apkBytes: Long): ByteArray {
+        val json = buildString {
+            append('{')
+            append("\"meta_version\":2,")
+            append("\"package\":\"${escapeJson(meta.packageName)}\",")
+            append("\"label\":\"${escapeJson(meta.appName)}\",")
+            append("\"version_code\":${meta.versionCode},")
+            append("\"version_name\":\"${escapeJson(meta.versionName)}\",")
+            append("\"min_sdk\":${meta.minSdk},")
+            append("\"target_sdk\":${meta.targetSdk},")
+            append("\"split_apk\":true,")
+            append("\"export_timestamp\":${meta.exportedAtMs},")
+            append("\"backup_components\":[{\"type\":\"apk_files\",\"size\":$apkBytes}]")
+            append('}')
+        }
+        return json.toByteArray(StandardCharsets.UTF_8)
+    }
+
+    private fun buildBundleInfoJson(meta: ApkBundleMetadata): ByteArray {
+        val json = buildString {
+            append('{')
+            append("\"app_name\":\"${escapeJson(meta.appName)}\",")
+            append("\"package_name\":\"${escapeJson(meta.packageName)}\",")
+            append("\"version_name\":\"${escapeJson(meta.versionName)}\",")
+            append("\"version_code\":${meta.versionCode},")
+            append("\"min_sdk_version\":${meta.minSdk},")
+            append("\"target_sdk_version\":${meta.targetSdk}")
+            append('}')
+        }
+        return json.toByteArray(StandardCharsets.UTF_8)
+    }
+
+    private fun escapeJson(value: String): String = buildString(value.length + 8) {
+        for (ch in value) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> if (ch.code < 0x20) {
+                    append("\\u%04x".format(Locale.US, ch.code))
+                } else {
+                    append(ch)
+                }
+            }
+        }
+    }
+
+    private fun loadAppIconPngBytes(context: Context, packageName: String): ByteArray? = runCatching {
+        val drawable = context.packageManager.getApplicationIcon(packageName)
+        val bitmap: Bitmap
+        val createdNew: Boolean
+        if (drawable is BitmapDrawable && drawable.bitmap != null) {
+            val src = drawable.bitmap
+            if (maxOf(src.width, src.height) <= ICON_MAX_PX) {
+                bitmap = src
+                createdNew = false
+            } else {
+                val scale = ICON_MAX_PX.toFloat() / maxOf(src.width, src.height)
+                bitmap = Bitmap.createScaledBitmap(
+                    src,
+                    (src.width * scale).toInt().coerceAtLeast(1),
+                    (src.height * scale).toInt().coerceAtLeast(1),
+                    true,
+                )
+                createdNew = bitmap !== src
+            }
+        } else {
+            val w = drawable.intrinsicWidth.takeIf { it > 0 }?.coerceAtMost(ICON_MAX_PX) ?: ICON_MAX_PX
+            val h = drawable.intrinsicHeight.takeIf { it > 0 }?.coerceAtMost(ICON_MAX_PX) ?: ICON_MAX_PX
+            bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            createdNew = true
+            val canvas = Canvas(bitmap)
+            drawable.setBounds(0, 0, w, h)
+            drawable.draw(canvas)
+        }
+        try {
+            ByteArrayOutputStream().use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                out.toByteArray()
+            }
+        } finally {
+            if (createdNew) bitmap.recycle()
+        }
+    }.getOrNull()
 
     private fun computeCrc32(file: File, buffer: ByteArray): Long {
         val crc = CRC32()

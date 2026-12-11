@@ -4,7 +4,7 @@ message: "If you use or reference Lily Station in your work, please cite it usin
 type: software
 authors:
   - alias: "ZxAlif-ID"
-version: 0.4.0-alpha.7
+version: 0.4.0-alpha.8
 date-released: 2026-12-11
 license: Apache-2.0
 repository-code: "https://github.com/ZxAlif-ID/lily-station"

@@ -4,15 +4,27 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import com.lilystation.app.engine.InstallLaunchResult
+import com.lilystation.app.engine.SplitApkInstallerEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
 object AndroidFileIntents {
     private const val APK_MIME = "application/vnd.android.package-archive"
+    private const val SPLIT_APK_MIME = "application/x-splitapk"
+    private val installerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val explicitMimeTypes: Map<String, String> = mapOf(
         "md" to "text/markdown",
@@ -24,6 +36,10 @@ object AndroidFileIntents {
         "7z" to "application/x-7z-compressed",
         "rar" to "application/vnd.rar",
         "apk" to APK_MIME,
+        "apks" to SPLIT_APK_MIME,
+        "apk+" to SPLIT_APK_MIME,
+        "xapk" to SPLIT_APK_MIME,
+        "apkm" to SPLIT_APK_MIME,
         "mkv" to "video/x-matroska",
         "webp" to "image/webp",
     )
@@ -43,7 +59,7 @@ object AndroidFileIntents {
             toast(context, "File not found")
             return
         }
-        if (file.extension.equals("apk", ignoreCase = true)) {
+        if (SplitApkInstallerEngine.isSupportedInstallerFile(file)) {
             installApk(context, file)
             return
         }
@@ -87,19 +103,69 @@ object AndroidFileIntents {
 
     fun installApk(context: Context, apkFile: File) {
         if (!apkFile.exists()) {
-            toast(context, "APK not found")
+            toast(context, "Package not found")
             return
         }
-        runCatching {
-            if (!context.packageManager.canRequestPackageInstalls()) {
-                toast(context, "Allow installs from this app, then tap Install again")
-                val settings = Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${context.packageName}"),
-                )
-                launch(context, settings)
-                return
+        if (!context.packageManager.canRequestPackageInstalls()) {
+            openInstallPermissionSettings(context)
+            return
+        }
+        if (SplitApkInstallerEngine.isSplitBundleFile(apkFile)) {
+            toast(context, "Preparing split APK installer...")
+        }
+        val appContext = context.applicationContext
+        installerScope.launch {
+            val res = SplitApkInstallerEngine.install(appContext, apkFile)
+            res.onFailure { err ->
+                mainHandler.post {
+                    if (apkFile.extension.equals("apk", ignoreCase = true)) {
+                        // Fallback to system ACTION_VIEW for standalone .apk if session creation failed
+                        launchStandaloneApkActionView(context, apkFile)
+                    } else {
+                        handleFailure(appContext, err, "Unable to install split APK bundle")
+                    }
+                }
             }
+        }
+    }
+
+    suspend fun installPackage(context: Context, packageFile: File): Result<InstallLaunchResult> {
+        if (!packageFile.exists()) {
+            return Result.failure(IllegalStateException("Package file not found"))
+        }
+        if (!context.packageManager.canRequestPackageInstalls()) {
+            withContext(Dispatchers.Main) {
+                openInstallPermissionSettings(context)
+            }
+            return Result.success(InstallLaunchResult.NeedsInstallPermission)
+        }
+        val appContext = context.applicationContext
+        val result = withContext(Dispatchers.IO) {
+            SplitApkInstallerEngine.install(appContext, packageFile)
+        }
+        if (result.isFailure && packageFile.extension.equals("apk", ignoreCase = true)) {
+            val fallback = withContext(Dispatchers.Main) {
+                runCatching {
+                    launchStandaloneApkActionView(context, packageFile)
+                    InstallLaunchResult.SessionCommitted(sessionId = -1, apkCount = 1)
+                }
+            }
+            if (fallback.isSuccess) return fallback
+        }
+        return result
+    }
+
+    private fun openInstallPermissionSettings(context: Context) {
+        toast(context, "Allow installs from this app, then tap Install again")
+        val settings = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}"),
+        )
+        launch(context, settings)
+    }
+
+    private fun launchStandaloneApkActionView(context: Context, apkFile: File) {
+        runCatching {
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(getUriForFile(context, apkFile), APK_MIME)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

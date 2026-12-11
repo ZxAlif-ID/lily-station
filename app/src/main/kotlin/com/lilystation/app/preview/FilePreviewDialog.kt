@@ -137,6 +137,8 @@ import com.lilystation.app.engine.ArchiveEngine
 import com.lilystation.app.engine.ArchiveEntryInfo
 import com.lilystation.app.engine.ChecksumEngine
 import com.lilystation.app.engine.FavoritesStore
+import com.lilystation.app.engine.SplitApkInstallerEngine
+import com.lilystation.app.engine.SplitInstallState
 import com.lilystation.app.util.AndroidFileIntents
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -388,7 +390,7 @@ private fun classifyPreviewKind(file: File): PreviewKind {
         ext in ThumbnailCache.videoExtensions -> PreviewKind.VIDEO
         ext in setOf("mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "wma", "amr", "mid") -> PreviewKind.AUDIO
         ext == "pdf" -> PreviewKind.PDF
-        ext == "apk" -> PreviewKind.APK
+        ext in SplitApkInstallerEngine.supportedExtensions -> PreviewKind.APK
         isArchiveFileName(name) || name.endsWith(".tar.bz2") || name.endsWith(".tbz2") -> PreviewKind.ARCHIVE
         ext in PREVIEW_TEXT_EXTENSIONS || file.name in setOf("README", "LICENSE", "Makefile", "Dockerfile") -> PreviewKind.TEXT
         else -> PreviewKind.BINARY
@@ -1719,9 +1721,12 @@ private fun ArchivePreviewPane(
 private fun ApkPreviewPane(file: File) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    val installState by SplitApkInstallerEngine.state.collectAsState()
     var loading by remember(file) { mutableStateOf(true) }
     var meta by remember(file) { mutableStateOf<ApkMetadata?>(null) }
     var sha256 by remember(file) { mutableStateOf<String?>(null) }
+    var isInstalling by remember(file) { mutableStateOf(false) }
 
     LaunchedEffect(file) {
         loading = true
@@ -1736,6 +1741,10 @@ private fun ApkPreviewPane(file: File) {
         }
         return
     }
+
+    val isBundle = SplitApkInstallerEngine.isSplitBundleFile(file)
+    val preparingThis = isInstalling ||
+        (installState is SplitInstallState.Preparing && (installState as SplitInstallState.Preparing).fileName == file.name)
 
     Column(
         modifier = Modifier
@@ -1791,14 +1800,32 @@ private fun ApkPreviewPane(file: File) {
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (m.bundleFormat != null && m.splitCount > 0) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ) {
+                            Text(
+                                text = "Split Bundle (.${m.bundleFormat.lowercase(Locale.ROOT)} · ${m.splitCount} APKs)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
                     HorizontalDivider()
                     ApkMetaLine("Version", "${m.versionName} (${m.versionCode})")
                     ApkMetaLine("SDK Target", "minSdk ${m.minSdk} · targetSdk ${m.targetSdk}")
                 } else {
                     Text(
-                        "Package metadata unavailable (split or corrupt APK).",
+                        if (isBundle) {
+                            "Split APK bundle ready to install on-device."
+                        } else {
+                            "Package metadata unavailable (split or corrupt APK)."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
+                        color = if (isBundle) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                         textAlign = TextAlign.Center,
                     )
                 }
@@ -1838,12 +1865,43 @@ private fun ApkPreviewPane(file: File) {
 
                 Spacer(Modifier.height(4.dp))
                 Button(
-                    onClick = { AndroidFileIntents.installApk(context, file) },
+                    enabled = !preparingThis,
+                    onClick = {
+                        isInstalling = true
+                        scope.launch {
+                            val res = AndroidFileIntents.installPackage(context, file)
+                            isInstalling = false
+                            res.onFailure { err ->
+                                Toast.makeText(
+                                    context,
+                                    err.message ?: "Unable to launch package installer",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.Rounded.InstallMobile, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Install APK")
+                    if (preparingThis) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Preparing Installer...")
+                    } else {
+                        Icon(Icons.Rounded.InstallMobile, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        val splitLabel = meta?.splitCount?.takeIf { isBundle && it > 0 }
+                        Text(
+                            when {
+                                splitLabel != null -> "Install Bundle ($splitLabel APKs)"
+                                isBundle -> "Install Split Bundle"
+                                else -> "Install APK"
+                            },
+                        )
+                    }
                 }
             }
         }

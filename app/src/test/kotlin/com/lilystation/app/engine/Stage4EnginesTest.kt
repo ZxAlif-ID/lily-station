@@ -8,8 +8,11 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.charset.StandardCharsets
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 class Stage4EnginesTest {
 
@@ -187,5 +190,152 @@ class Stage4EnginesTest {
             assertEquals(abiBytes.toList(), zip.getInputStream(zip.getEntry("split_config.arm64_v8a.apk")).readBytes().toList())
             assertEquals(densityBytes.toList(), zip.getInputStream(zip.getEntry("split_config.xxhdpi.apk")).readBytes().toList())
         }
+    }
+
+    @Test
+    fun apkExtractorWritesSaiV2MetadataInfoJsonAndIconWhenMetadataProvided() {
+        val srcDir = tempFolder.newFolder("apk_src_meta")
+        val outDir = tempFolder.newFolder("apk_out_meta")
+        val baseApk = File(srcDir, "base.apk").apply { writeBytes(ByteArray(64) { 0x11 }) }
+        val abiSplit = File(srcDir, "split_config.arm64_v8a.apk").apply { writeBytes(ByteArray(48) { 0x22 }) }
+        val pngStub = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+
+        val meta = ApkBundleMetadata(
+            packageName = "com.example.demo",
+            appName = "Demo \"App\"",
+            versionName = "2.4.1",
+            versionCode = 42L,
+            minSdk = 26,
+            targetSdk = 35,
+            iconPngBytes = pngStub,
+            exportedAtMs = 1_700_000_000_000L,
+        )
+
+        val bundle = ApkExtractorEngine.extractAppFiles(
+            baseApk = baseApk,
+            splitApks = listOf(abiSplit),
+            outDir = outDir,
+            baseFileName = "Demo_v2.4.1",
+            metadata = meta,
+        )
+
+        ZipFile(bundle).use { zip ->
+            val names = zip.entries().toList().map { it.name }
+            assertEquals(
+                listOf("base.apk", "split_config.arm64_v8a.apk", "meta.sai_v2.json", "info.json", "icon.png"),
+                names,
+            )
+            zip.entries().toList().forEach { entry ->
+                assertEquals(ZipEntry.STORED, entry.method)
+            }
+            val saiJson = String(zip.getInputStream(zip.getEntry("meta.sai_v2.json")).readBytes(), StandardCharsets.UTF_8)
+            assertTrue(saiJson.contains("\"meta_version\":2"))
+            assertTrue(saiJson.contains("\"package\":\"com.example.demo\""))
+            assertTrue(saiJson.contains("\"label\":\"Demo \\\"App\\\"\""))
+            assertTrue(saiJson.contains("\"version_code\":42"))
+            assertTrue(saiJson.contains("\"split_apk\":true"))
+
+            val infoJson = String(zip.getInputStream(zip.getEntry("info.json")).readBytes(), StandardCharsets.UTF_8)
+            assertTrue(infoJson.contains("\"package_name\":\"com.example.demo\""))
+            assertTrue(infoJson.contains("\"min_sdk_version\":26"))
+            assertEquals(pngStub.toList(), zip.getInputStream(zip.getEntry("icon.png")).readBytes().toList())
+        }
+    }
+
+    @Test
+    fun splitApkInstallerExtractsAndSortsBundleFormatsSafely() {
+        val workRoot = tempFolder.newFolder("split_bundles")
+
+        // 1. .apkm layout with splits/ subfolder + reverse entry order
+        val apkmFile = File(workRoot, "Sample.apkm")
+        ZipOutputStream(FileOutputStream(apkmFile)).use { zos ->
+            zos.putNextEntry(ZipEntry("splits/split_config.xxhdpi.apk"))
+            zos.write("DENSITY".toByteArray())
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("splits/split_config.arm64_v8a.apk"))
+            zos.write("ARM64".toByteArray())
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("splits/base-master.apk"))
+            zos.write("BASE_MASTER".toByteArray())
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("info.json"))
+            zos.write("""{"app_name":"Sample App","package_name":"org.sample.apkm","version_name":"3.1.0","version_code":310,"min_sdk_version":24}""".toByteArray())
+            zos.closeEntry()
+        }
+
+        val apkmOut = File(workRoot, "extract_apkm")
+        val apkmBundle = SplitApkInstallerEngine.extractApksFromBundle(apkmFile, apkmOut)
+        assertEquals(
+            listOf("base-master.apk", "split_config.arm64_v8a.apk", "split_config.xxhdpi.apk"),
+            apkmBundle.apkFiles.map { it.name },
+        )
+        assertEquals("Sample App", apkmBundle.metadata?.appName)
+        assertEquals("org.sample.apkm", apkmBundle.metadata?.packageName)
+        assertEquals(310L, apkmBundle.metadata?.versionCode)
+
+        // 2. .apk+ layout (File Manager + format)
+        val apkPlusFile = File(workRoot, "App.apk+")
+        ZipOutputStream(FileOutputStream(apkPlusFile)).use { zos ->
+            zos.putNextEntry(ZipEntry("split_config.en.apk"))
+            zos.write("EN".toByteArray())
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("base.apk"))
+            zos.write("BASE".toByteArray())
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("apk+.json"))
+            zos.write("""{"app_name":"Plus App","package_name":"org.sample.plus","version_name":"1.2","version_code":12,"min_sdk_version":29}""".toByteArray())
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("icon.png"))
+            zos.write(byteArrayOf(1, 2, 3, 4))
+            zos.closeEntry()
+        }
+
+        val apkPlusOut = File(workRoot, "extract_apkplus")
+        val apkPlusBundle = SplitApkInstallerEngine.extractApksFromBundle(apkPlusFile, apkPlusOut)
+        assertEquals(listOf("base.apk", "split_config.en.apk"), apkPlusBundle.apkFiles.map { it.name })
+        assertEquals("Plus App", apkPlusBundle.metadata?.appName)
+        assertEquals(listOf<Byte>(1, 2, 3, 4), apkPlusBundle.iconBytes?.toList())
+    }
+
+    @Test
+    fun splitApkInstallerBlocksZipSlipTraversal() {
+        val dir = tempFolder.newFolder("zip_slip_bundle")
+        val evilBundle = File(dir, "evil.apks")
+        ZipOutputStream(FileOutputStream(evilBundle)).use { zos ->
+            zos.putNextEntry(ZipEntry("../../escaped.apk"))
+            zos.write("BAD".toByteArray())
+            zos.closeEntry()
+        }
+
+        var blocked = false
+        try {
+            SplitApkInstallerEngine.extractApksFromBundle(evilBundle, File(dir, "out"))
+        } catch (_: SecurityException) {
+            blocked = true
+        }
+        assertTrue("Expected Zip-Slip traversal to throw SecurityException", blocked)
+        assertFalse(File(dir.parentFile, "escaped.apk").exists())
+    }
+
+    @Test
+    fun splitApkInstallerRecognizesSupportedExtensionsAndParsesMetadata() {
+        assertTrue(SplitApkInstallerEngine.isSupportedInstallerFile(File("app.apk")))
+        assertTrue(SplitApkInstallerEngine.isSupportedInstallerFile(File("app.APKS")))
+        assertTrue(SplitApkInstallerEngine.isSupportedInstallerFile(File("app.apk+")))
+        assertTrue(SplitApkInstallerEngine.isSupportedInstallerFile(File("app.xapk")))
+        assertTrue(SplitApkInstallerEngine.isSupportedInstallerFile(File("app.apkm")))
+        assertFalse(SplitApkInstallerEngine.isSupportedInstallerFile(File("archive.zip")))
+        assertFalse(SplitApkInstallerEngine.isSplitBundleFile(File("app.apk")))
+        assertTrue(SplitApkInstallerEngine.isSplitBundleFile(File("app.apks")))
+
+        val parsed = SplitApkInstallerEngine.parseBundleMetadataJson(
+            """{"meta_version":2,"package":"com.demo.app","label":"Demo","version_code":99,"version_name":"9.9","min_sdk":26,"target_sdk":35}""",
+        )
+        assertEquals("com.demo.app", parsed?.packageName)
+        assertEquals("Demo", parsed?.appName)
+        assertEquals("9.9", parsed?.versionName)
+        assertEquals(99L, parsed?.versionCode)
+        assertEquals(26, parsed?.minSdk)
+        assertEquals(35, parsed?.targetSdk)
     }
 }
