@@ -2,6 +2,12 @@
 
 Semua perubahan penting pada proyek **Lily Station** dicatat di berkas ini.
 
+## [0.4.0-alpha.7] - 2026-12-11
+
+### Fixed
+- **Split APK Bundle Extraction (`ApkExtractorEngine`, `ApkExtractorSheet`):** Memperbaiki bug backup aplikasi Android App Bundle (Split APK) yang sebelumnya hanya menyalin `base.apk` dan kehilangan `splitPublicSourceDirs` / `splitSourceDirs` (seperti library native `split_config.*.apk` dan resource density). Aplikasi split kini diekspor lengkap sebagai arsip `.apks` (`ZipEntry.STORED` streaming + CRC32 dengan penulisan atomik `.tmp`), menampilkan jumlah APK dan total ukuran seluruh split pada daftar `ApkExtractorSheet`, sementara aplikasi tunggal tetap diekspor sebagai `.apk`.
+- **Unit Tests (`Stage4EnginesTest`):** Menambahkan pengujian JVM untuk penyalinan APK tunggal (termasuk resolusi bentrok nama) dan pengemasan bundle Split APK `.apks`.
+
 ## [0.4.0-alpha.6] - 2026-12-07
 
 ### Added

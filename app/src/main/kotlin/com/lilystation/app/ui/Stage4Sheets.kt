@@ -374,7 +374,7 @@ fun ApkExtractorSheet(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "Saves clean base APKs to /sdcard/Lily/APK-Backups/",
+                        text = "Saves standalone .apk or split .apks bundles to /sdcard/Lily/APK-Backups/",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -477,8 +477,13 @@ fun ApkExtractorSheet(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    val metaSummary = if (app.isSplitBundle) {
+                                        "v${app.versionName} · ${formatBytes(app.sizeBytes)} · Split (${app.totalApkCount} APKs)"
+                                    } else {
+                                        "v${app.versionName} · ${formatBytes(app.sizeBytes)}"
+                                    }
                                     Text(
-                                        text = "v${app.versionName} · ${formatBytes(app.sizeBytes)}",
+                                        text = metaSummary,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )

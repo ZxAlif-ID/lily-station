@@ -8,6 +8,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 
 class Stage4EnginesTest {
 
@@ -130,5 +132,60 @@ class Stage4EnginesTest {
         val scaledBitmapRef = Any()
         assertFalse(GalleryProEngine.shouldRecycleSourceBitmap(sameBitmapRef, sameBitmapRef))
         assertTrue(GalleryProEngine.shouldRecycleSourceBitmap(sameBitmapRef, scaledBitmapRef))
+    }
+
+    @Test
+    fun apkExtractorCopiesStandaloneApkAndResolvesCollision() {
+        val srcDir = tempFolder.newFolder("apk_src_single")
+        val outDir = tempFolder.newFolder("apk_out_single")
+        val payload = byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x01, 0x02, 0x03, 0x04)
+        val baseApk = File(srcDir, "base.apk").apply { writeBytes(payload) }
+
+        val first = ApkExtractorEngine.extractAppFiles(baseApk, emptyList(), outDir, "Sample_v1.0")
+        val second = ApkExtractorEngine.extractAppFiles(baseApk, emptyList(), outDir, "Sample_v1.0")
+
+        assertEquals("Sample_v1.0.apk", first.name)
+        assertEquals("Sample_v1.0_1.apk", second.name)
+        assertEquals(payload.toList(), first.readBytes().toList())
+        assertEquals(payload.toList(), second.readBytes().toList())
+        assertTrue(outDir.listFiles().orEmpty().none { it.name.endsWith(".tmp") })
+    }
+
+    @Test
+    fun apkExtractorBundlesSplitApksAsStoredApksArchive() {
+        val srcDir = tempFolder.newFolder("apk_src_split")
+        val outDir = tempFolder.newFolder("apk_out_split")
+        val baseBytes = "BASE_APK_BYTES".toByteArray() + ByteArray(256) { (it % 251).toByte() }
+        val abiBytes = "ABI_SPLIT_BYTES".toByteArray() + ByteArray(512) { ((it * 7) % 251).toByte() }
+        val densityBytes = "DENSITY_SPLIT_BYTES".toByteArray() + ByteArray(128) { ((it * 13) % 251).toByte() }
+
+        val baseApk = File(srcDir, "base.apk").apply { writeBytes(baseBytes) }
+        val abiSplit = File(srcDir, "split_config.arm64_v8a.apk").apply { writeBytes(abiBytes) }
+        val densitySplit = File(srcDir, "split_config.xxhdpi.apk").apply { writeBytes(densityBytes) }
+
+        val bundle = ApkExtractorEngine.extractAppFiles(
+            baseApk = baseApk,
+            splitApks = listOf(abiSplit, densitySplit),
+            outDir = outDir,
+            baseFileName = "BRImo_v2.102.0",
+        )
+
+        assertEquals("BRImo_v2.102.0.apks", bundle.name)
+        assertTrue(bundle.isFile)
+        assertTrue(outDir.listFiles().orEmpty().none { it.name.endsWith(".tmp") })
+
+        ZipFile(bundle).use { zip ->
+            val entries = zip.entries().toList()
+            assertEquals(
+                listOf("base.apk", "split_config.arm64_v8a.apk", "split_config.xxhdpi.apk"),
+                entries.map { it.name },
+            )
+            entries.forEach { entry ->
+                assertEquals(ZipEntry.STORED, entry.method)
+            }
+            assertEquals(baseBytes.toList(), zip.getInputStream(zip.getEntry("base.apk")).readBytes().toList())
+            assertEquals(abiBytes.toList(), zip.getInputStream(zip.getEntry("split_config.arm64_v8a.apk")).readBytes().toList())
+            assertEquals(densityBytes.toList(), zip.getInputStream(zip.getEntry("split_config.xxhdpi.apk")).readBytes().toList())
+        }
     }
 }

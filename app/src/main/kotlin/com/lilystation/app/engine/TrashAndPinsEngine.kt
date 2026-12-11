@@ -10,12 +10,17 @@ import android.os.Environment
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.Locale
 import java.util.UUID
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 data class TrashEntry(
     val id: String,
@@ -404,13 +409,18 @@ data class InstalledAppInfo(
     val sourceApkPath: String,
     val sizeBytes: Long,
     val isSystemApp: Boolean,
-)
+    val splitApkPaths: List<String> = emptyList(),
+) {
+    val isSplitBundle: Boolean get() = splitApkPaths.isNotEmpty()
+    val totalApkCount: Int get() = 1 + splitApkPaths.size
+}
 
 /**
  * Queries launchable installed packages via [PackageManager] and extracts standalone base APKs
- * into `/sdcard/Lily/APK-Backups/`.
+ * or split APK bundles (`.apks`) into `/sdcard/Lily/APK-Backups/`.
  */
 object ApkExtractorEngine {
+    private const val STREAM_BUFFER_BYTES = 64 * 1024
     private val safeNameRegex = Regex("[^A-Za-z0-9._-]+")
     fun loadInstalledApps(context: Context, includeSystem: Boolean = false): List<InstalledAppInfo> {
         val pm = context.applicationContext.packageManager
@@ -444,6 +454,13 @@ object ApkExtractorEngine {
             val apkPath = appInfo.publicSourceDir ?: appInfo.sourceDir ?: return@mapNotNull null
             val apkFile = File(apkPath)
             if (!apkFile.isFile) return@mapNotNull null
+            val validSplits = (appInfo.splitPublicSourceDirs ?: appInfo.splitSourceDirs)
+                .orEmpty()
+                .distinct()
+                .map { File(it) }
+                .filter { it.isFile && it.absolutePath != apkFile.absolutePath }
+            val totalBytes = apkFile.length().coerceAtLeast(0L) +
+                validSplits.sumOf { it.length().coerceAtLeast(0L) }
             val label = pm.getApplicationLabel(appInfo)?.toString()?.trim().orEmpty()
                 .ifEmpty { appInfo.packageName }
             val ver = runCatching {
@@ -455,8 +472,9 @@ object ApkExtractorEngine {
                 appName = label,
                 versionName = ver,
                 sourceApkPath = apkPath,
-                sizeBytes = apkFile.length().coerceAtLeast(0L),
+                sizeBytes = totalBytes,
                 isSystemApp = isSys,
+                splitApkPaths = validSplits.map { it.absolutePath },
             )
         }
             .distinctBy { it.packageName }
@@ -465,26 +483,142 @@ object ApkExtractorEngine {
 
     fun extractApk(context: Context, app: InstalledAppInfo): Result<File> = runCatching {
         val src = File(app.sourceApkPath)
-        require(src.isFile) { "Source APK unreadable: ${app.sourceApkPath}" }
-
         val outDir = resolveBackupDir(context)
         val safeLabel = app.appName.replace(safeNameRegex, "_").trim('_').ifEmpty { app.packageName }
-        val safeVer = app.versionName.replace(safeNameRegex, "_")
-        var dest = File(outDir, "${safeLabel}_v${safeVer}.apk")
-        var idx = 1
-        while (dest.exists()) {
-            dest = File(outDir, "${safeLabel}_v${safeVer}_$idx.apk")
-            idx++
+        val safeVer = app.versionName.replace(safeNameRegex, "_").trim('_').ifEmpty { "1.0" }
+        val dest = extractAppFiles(
+            baseApk = src,
+            splitApks = app.splitApkPaths.map { File(it) },
+            outDir = outDir,
+            baseFileName = "${safeLabel}_v${safeVer}",
+        )
+        val mimeType = if (dest.extension.equals("apks", ignoreCase = true)) {
+            "application/zip"
+        } else {
+            "application/vnd.android.package-archive"
         }
-
-        src.copyTo(dest, overwrite = false)
         MediaScannerConnection.scanFile(
             context.applicationContext,
             arrayOf(dest.absolutePath),
-            arrayOf("application/vnd.android.package-archive"),
+            arrayOf(mimeType),
             null,
         )
         dest
+    }
+
+    fun extractAppFiles(
+        baseApk: File,
+        splitApks: List<File>,
+        outDir: File,
+        baseFileName: String,
+    ): File {
+        require(baseApk.isFile) { "Source APK unreadable: ${baseApk.absolutePath}" }
+        if (!outDir.exists()) outDir.mkdirs()
+
+        val baseCanonical = baseApk.canonicalFile
+        val validSplits = splitApks
+            .filter { it.isFile && it.canonicalFile != baseCanonical }
+            .distinctBy { it.canonicalPath }
+
+        val ext = if (validSplits.isEmpty()) "apk" else "apks"
+        var dest = File(outDir, "${baseFileName}.$ext")
+        var idx = 1
+        while (dest.exists()) {
+            dest = File(outDir, "${baseFileName}_$idx.$ext")
+            idx++
+        }
+
+        val tmpFile = File(outDir, "${dest.name}.tmp")
+        try {
+            if (tmpFile.exists()) tmpFile.delete()
+            if (validSplits.isEmpty()) {
+                baseApk.copyTo(tmpFile, overwrite = true)
+            } else {
+                writeStoredApksBundle(tmpFile, baseApk, validSplits)
+            }
+            if (!tmpFile.renameTo(dest)) {
+                tmpFile.copyTo(dest, overwrite = true)
+                tmpFile.delete()
+            }
+        } catch (t: Throwable) {
+            tmpFile.delete()
+            throw t
+        }
+        return dest
+    }
+
+    private fun writeStoredApksBundle(
+        destFile: File,
+        baseApk: File,
+        splitApks: List<File>,
+    ) {
+        val usedNames = hashSetOf("base.apk")
+        val buffer = ByteArray(STREAM_BUFFER_BYTES)
+        ZipOutputStream(BufferedOutputStream(FileOutputStream(destFile), STREAM_BUFFER_BYTES)).use { zos ->
+            writeStoredZipEntry(zos, "base.apk", baseApk, buffer)
+            splitApks.forEachIndexed { index, splitFile ->
+                val rawName = splitFile.name.ifBlank { "split_${index + 1}.apk" }
+                val entryName = resolveUniqueEntryName(rawName, usedNames, index + 1)
+                usedNames.add(entryName)
+                writeStoredZipEntry(zos, entryName, splitFile, buffer)
+            }
+        }
+    }
+
+    private fun resolveUniqueEntryName(
+        rawName: String,
+        usedNames: Set<String>,
+        fallbackIndex: Int,
+    ): String {
+        if (rawName !in usedNames) return rawName
+        val stem = rawName.substringBeforeLast('.', rawName)
+        val suffix = rawName.substringAfterLast('.', "")
+        var attempt = fallbackIndex
+        while (true) {
+            val candidate = if (suffix.isNotEmpty() && stem != rawName) {
+                "${stem}_${attempt}.$suffix"
+            } else {
+                "${rawName}_${attempt}"
+            }
+            if (candidate !in usedNames) return candidate
+            attempt++
+        }
+    }
+
+    private fun writeStoredZipEntry(
+        zos: ZipOutputStream,
+        entryName: String,
+        sourceFile: File,
+        buffer: ByteArray,
+    ) {
+        val fileSize = sourceFile.length().coerceAtLeast(0L)
+        val entry = ZipEntry(entryName).apply {
+            method = ZipEntry.STORED
+            size = fileSize
+            compressedSize = fileSize
+            crc = computeCrc32(sourceFile, buffer)
+        }
+        zos.putNextEntry(entry)
+        FileInputStream(sourceFile).use { input ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                zos.write(buffer, 0, read)
+            }
+        }
+        zos.closeEntry()
+    }
+
+    private fun computeCrc32(file: File, buffer: ByteArray): Long {
+        val crc = CRC32()
+        FileInputStream(file).use { input ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                crc.update(buffer, 0, read)
+            }
+        }
+        return crc.value
     }
 
     private fun resolveBackupDir(context: Context): File {
